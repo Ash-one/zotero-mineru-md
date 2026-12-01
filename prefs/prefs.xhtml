@@ -24,7 +24,7 @@
       <html:label class="mineru-check"><html:input type="checkbox" data-pref="extensions.zotero-mineru-md.attachDocx"/><html:span>Word（.docx）</html:span></html:label>
       <html:label class="mineru-check"><html:input type="checkbox" data-pref="extensions.zotero-mineru-md.attachLatex"/><html:span>LaTeX（项目 ZIP，含 .tex 和图片）</html:span></html:label>
     </html:fieldset>
-<html:div class="mineru-field"><html:label for="mineru-concurrency">同时处理文件数</html:label><html:input id="mineru-concurrency" data-pref="extensions.zotero-mineru-md.concurrency" type="number" min="1" max="10" step="1"/><html:span class="mineru-help">默认 3 篇，最多 10 篇；其余文件自动排队。云端实际解析速度受服务端队列影响。</html:span></html:div>
+<html:div class="mineru-field"><html:label for="mineru-concurrency">传输与保存并发数</html:label><html:input id="mineru-concurrency" data-pref="extensions.zotero-mineru-md.concurrency" type="number" min="1" max="10" step="1"/><html:span class="mineru-help">同时上传 PDF、下载或保存结果的文件数，默认 3，最多 10。云端解析由 MinerU 排队。</html:span></html:div>
     <html:details><html:summary>回调通知</html:summary>
       <html:label class="mineru-check"><html:input id="mineru-callbackEnabled" type="checkbox" data-pref="extensions.zotero-mineru-md.callbackEnabled"/><html:span>启用已签名的回调通知</html:span></html:label>
       <html:div id="mineru-callback-settings" hidden="hidden">

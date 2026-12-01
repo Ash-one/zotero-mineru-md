@@ -13,7 +13,7 @@ MinerU Reader 为 Zotero 9–10 中的 PDF 生成可离线阅读的 HTML。插�
 
 ## 批次与队列
 
-在插件设置的「转换队列」中可查看本批的文献、处理阶段和单篇失败原因。云端默认同时处理 3 篇，可设为 1–10 篇。本地 CLI 逐篇运行。单篇失败后，队列会继续处理其余文件。
+在插件设置的「转换队列」中可查看本批的文献、处理阶段和单篇失败原因。使用云端时，插件同时上传、下载或保存的文件默认最多 3 篇，可设为 1–10 篇。MinerU 自行调度已上传文件的解析。本地 CLI 逐篇运行。单篇失败后，队列会继续处理其余文件。
 
 每批开始时固定转换设置，包括运行方式、服务地址、Token、解析参数和输出目录。途中切换云端或本地模式、更换 Token 等改动均从下一批生效。禁用插件或退出 Zotero 会停止派发新任务及发起后续附件导入。已提交的云端计算或本地 CLI 启动的子进程仍可能继续运行。
 
@@ -23,7 +23,7 @@ MinerU Reader 为 Zotero 9–10 中的 PDF 生成可离线阅读的 HTML。插�
 
 默认服务为 `https://mineru.net`。插件把 PDF 文件名和解析参数发给配置的服务，再将 PDF 传到该服务返回的上传地址。API Token 保存在 Zotero 的普通首选项中，设置页默认遮蔽。网络服务使用 HTTPS，本机回环地址可用 HTTP。
 
-插件按 [MinerU 接口文档](https://mineru.net/apiManage/docs) 每组最多为 50 篇 PDF 申请上传地址。例如，200 篇自动分成 4 组。插件跳过不可读或无附件写入权限的文件，按选择顺序分配上传地址。每组共享一次状态查询，用独立的 `data_id` 关联各篇结果，同名 PDF 也能区分。设置中可以选择模型、文档语言、公式和表格识别、查询间隔与次数。云端的配额与排队时间由服务提供方决定。
+插件按 [MinerU 接口文档](https://mineru.net/apiManage/docs) 每组最多为 50 篇 PDF 申请上传地址。例如，200 篇自动分成 4 组。插件跳过不可读或无附件写入权限的文件，按选择顺序分配上传地址。同一轮查询由组内文件共享，用独立的 `data_id` 关联各篇结果，同名 PDF 也能区分。设置中可以选择模型、文档语言、公式和表格识别、查询间隔与次数。云端的配额与排队时间由服务提供方决定。
 
 在「设置 → MinerU Reader → 云端 → 导出格式」中，可分别勾选 Word 和 LaTeX，默认只生成 HTML。所有勾选格式随同一次解析提交。Word 作为可编辑的 `.docx` 附件保存。LaTeX 以项目 ZIP 保存，解压整个项目后即可从 `.tex` 所在目录编辑或编译，图片和模板依赖保留结果包内的相对路径。这两个选项独立于「同时附加 ZIP」，后者用于保存完整解析包。[MinerU 云端格式说明](https://mineru.net/doc/docs/) · [官方 SDK 的 ZIP 读取逻辑](https://github.com/opendatalab/MinerU-Ecosystem/blob/main/sdk/go/zip.go)
 
@@ -52,7 +52,7 @@ MinerU Reader 为 Zotero 9–10 中的 PDF 生成可离线阅读的 HTML。插�
 
 ## 从旧版升级
 
-0.3.0 沿用插件 ID `zotero-mineru-md@example.com`。0.2.4 及更早版本使用占位更新地址，请手动覆盖安装一次。0.1.x 的旧前缀首选项会迁移，已有的新设置优先。ZIP 附件默认关闭，可在设置中单独开启。
+0.4.0 沿用插件 ID `zotero-mineru-md@example.com`。0.2.4 及更早版本使用占位更新地址，请手动覆盖安装一次。0.1.x 的旧前缀首选项会迁移，已有的新设置优先。ZIP 附件默认关闭，可在设置中单独开启。
 
 ## 构建与发布
 
@@ -64,9 +64,9 @@ bash scripts/build-xpi.sh
 
 需要 Bash、Info-ZIP 的 `zip` 和 Python 3。构建脚本在项目根目录写出 `zotero-mineru-md.xpi` 与 `updates.json`。更新清单中的版本、兼容范围和安装包 SHA-256 来自本次构建。
 
-发布者在 GitHub 创建与版本一致的标签（本版为 `v0.3.0`），将这两个文件上传到同一个正式 Release，并将它设为 Latest。插件从 `releases/latest/download/updates.json` 检查更新，从该清单指定的版本化地址下载 XPI。该渠道在首次公开 Release 发布后启用。
+发布者在 GitHub 创建与版本一致的标签（本版为 `v0.4.0`），将这两个文件上传到同一个正式 Release，并将它设为 Latest。插件从 `releases/latest/download/updates.json` 检查更新，从该清单指定的版本化地址下载 XPI。该渠道在首次公开 Release 发布后启用。
 
-离线检查可运行 `node scripts/check-queue.js`、`node scripts/check-batch.js`、`node scripts/check-transfer.js`、`node scripts/check-extraction.js`。要运行浏览器自检，可从项目根目录执行 `python3 -m http.server 8765 --bind 127.0.0.1`，打开 `http://127.0.0.1:8765/scripts/self-check.html`。这些检查使用模拟服务或本地数据。真实环境验证记录见 [VALIDATION.md](VALIDATION.md)。
+离线检查可运行 `node scripts/check-queue.js`、`node scripts/check-formats.js`、`node scripts/check-callback.js`、`node scripts/check-batch.js`、`node scripts/check-transfer.js`、`node scripts/check-extraction.js`。要运行浏览器自检，可从项目根目录执行 `python3 -m http.server 8765 --bind 127.0.0.1`，打开 `http://127.0.0.1:8765/scripts/self-check.html`。这些检查使用模拟服务或本地数据。真实环境验证记录见 [VALIDATION.md](VALIDATION.md)。
 
 ## 许可证
 
@@ -81,3 +81,4 @@ MinerU Reader 按 **GPL-3.0-only**（GNU 通用公共许可证第 3 版）发布
 - **0.2.3** 将附加 ZIP 改为独立的 `attachZip` 选项。默认只附加 HTML，旧 `attachMarkdown` 设置不启用 ZIP。已用模拟调用验证两种保存方式。
 - **0.2.4** 引入云端并发队列，默认并发 3、上限 10，本地 CLI 保持串行。离线检查用 12 个任务覆盖并发限制、去重和失败后继续；真实云端吞吐量受账号配额与服务端队列影响。
 - **0.3.0** 在设置页显示队列和逐篇结果，固定每批转换设置，支持单独补存 ZIP，退出或禁用插件时停止本机任务。改进传输限制与每文件 OCR 参数，并加入面向 GitHub Releases 的安装包和更新清单。
+- **0.4.0** 云端设置新增 Word 和 LaTeX 格式复选框、签名回调选项。多篇文献按每组最多 50 篇申请上传地址，并共享状态查询。
