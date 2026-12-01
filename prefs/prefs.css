@@ -1,0 +1,34 @@
+
+.mineru-pane { --mineru-accent: #2563eb; --mineru-line: color-mix(in srgb, currentColor 14%, transparent); color: var(--fill-primary, CanvasText); max-width: 780px; padding: 8px 0 24px; font: 13px/1.55 system-ui, sans-serif; }
+.mineru-pane * { box-sizing: border-box; }
+.mineru-pane [hidden] { display: none !important; }
+.mineru-heading { display: flex; align-items: center; gap: 14px; margin: 2px 0 24px; }
+.mineru-heading img { width: 44px; height: 44px; }
+.mineru-pane h1 { font-size: 22px; letter-spacing: -.5px; line-height: 1.2; margin: 0 0 5px; }
+.mineru-pane h2 { font-size: 15px; margin: 0 0 16px; }
+.mineru-pane p { margin: 0 0 14px; }
+.mineru-heading p { margin: 0; opacity: .68; }
+.mineru-badge { margin-left: auto; white-space: nowrap; padding: 3px 9px; border: 1px solid var(--mineru-line); border-radius: 999px; font-size: 11px; }
+.mineru-card { border: 1px solid var(--mineru-line); border-radius: 12px; padding: 22px; margin-bottom: 16px; background: color-mix(in srgb, Canvas 96%, currentColor 4%); }
+.mineru-result { border-color: color-mix(in srgb, var(--mineru-accent) 32%, transparent); background: color-mix(in srgb, var(--mineru-accent) 6%, Canvas); }
+.mineru-eyebrow { color: var(--mineru-accent); font-size: 11px; font-weight: 650; margin-bottom: 8px; }
+.mineru-result h2 { font-size: 18px; margin-bottom: 8px; }
+.mineru-field { display: flex; flex-direction: column; gap: 6px; min-width: 0; margin-bottom: 16px; }
+.mineru-field > label { font-weight: 600; }
+.mineru-field input, .mineru-field select, .mineru-token button { font: inherit; min-height: 36px; border: 1px solid var(--mineru-line); border-radius: 7px; padding: 7px 10px; background: Field; color: FieldText; width: 100%; margin: 0; }
+.mineru-field input:focus-visible, .mineru-field select:focus-visible, .mineru-pane button:focus-visible, .mineru-pane summary:focus-visible, .mineru-pane input[type=checkbox]:focus-visible { outline: 2px solid var(--mineru-accent); outline-offset: 2px; }
+.mineru-token { display: flex; gap: 8px; }
+.mineru-token input { min-width: 0; flex: 1; }
+.mineru-token button { width: auto; cursor: pointer; }
+.mineru-grid { display: grid; grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr); gap: 16px; }
+.mineru-check { display: flex; align-items: flex-start; gap: 8px; margin: 10px 0; }
+.mineru-check input { accent-color: var(--mineru-accent); margin: 3px 0 0; flex-shrink: 0; }
+.mineru-notice { padding: 10px 12px; border-radius: 7px; background: color-mix(in srgb, currentColor 5%, transparent); }
+.mineru-help { font-size: 12px; opacity: .7; }
+.mineru-pane details { border-top: 1px solid var(--mineru-line); padding-top: 12px; }
+.mineru-pane summary { cursor: pointer; font-weight: 550; padding: 2px 0; }
+.mineru-detail { padding-top: 16px; }
+.mineru-footer { display: flex; flex-wrap: wrap; gap: 8px 16px; justify-content: space-between; font-size: 11px; opacity: .7; }
+#zotero-mineru-md-save-status { min-height: 17px; }
+@media (prefers-color-scheme: dark) { .mineru-pane { --mineru-accent: #8ab4ff; } }
+@media (max-width: 620px) { .mineru-grid { grid-template-columns: 1fr; gap: 0; } .mineru-card { padding: 16px; } }

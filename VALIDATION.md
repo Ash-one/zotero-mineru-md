@@ -1,0 +1,34 @@
+# 0.2.4 验证记录（2026-11-12）
+
+## 已通过
+
+- 0.2.4 并发调度：12 个任务验证默认并发 3、设置并发 1/5、上限 10、本地模式串行、重复选择去重、运行中重复点击、单篇失败后继续及全部任务完成后释放 busy。检查脚本为 `scripts/check-queue.js`。
+- 本轮通过 JS 语法、设置 XML、解压回归和 XPI 校验；未提交真实云端并发任务，服务端限流及吞吐未验证。
+
+- 0.2.3 ZIP 开关：即使旧版 `attachMarkdown=true`，默认仍只附加 HTML；勾选新 `attachZip` 后才附加 HTML 和 ZIP。已用隔离模拟调用验证，并通过语法及 XPI 校验。
+
+- 使用本次失败的真实 MinerU 缓存结果包，在 Zotero 10.0.8 的独立资料库复现原 `nsIFile.normalize` 错误；修复后全部解压成功。原生 HTML 保留全部 6 张内嵌图片，Markdown 相对图片也全部内嵌成功。
+- 完整 `convertAttachment` 流程从缓存包生成并保存 HTML 和 ZIP，验证父条目关联，以及成功和失败两种情况的 `conversion.log`。未发起云端请求，未改动主文献库。
+- 嵌套条目无显式目录记录的 ZIP 解压成功；拒绝三类危险路径。新增 `scripts/check-extraction.js` 覆盖新文件、隐式父目录、路径穿越和符号链接父目录。
+
+- Zotero 10.0.8 原生加载（独立临时资料库）：插件启动、两个菜单分别成功注册、设置页注册及 XUL 解析、Marked 渲染、图片 Base64 内嵌、HTML 附件存储及父条目关联均已通过。临时实例已退出；未修改主资料库或已安装插件。
+- 修复安装根因：Zotero 强制校验 `applications.zotero.update_url`，0.2.0 删除了此必填字段。0.2.1 恢复旧版字段，新增 manifest/XPI 检查并接入打包流程。
+
+- `node --check bootstrap.js` 和 `node --check prefs/prefs.js`。
+- Marked 的独立 CommonJS 上下文加载与标题渲染检查。
+- Chromium 运行 `scripts/self-check.html`：32 项断言，包括 Markdown / HTML 图片内嵌、表格及 MathML 保留、脚本与危险属性移除、图片缺失和越界、data URI、重复图片、API HTML 请求、任务匹配与超时、附件父条目及 MIME、旧配置迁移、Zotero 10 菜单上下文、ZIP 路径及符号链接和大小检查。
+- 浏览器设置页预览：远程/本地切换、自动保存、深浅色外观。
+- XPI 打包及 `unzip -t` 完整性检查。
+
+## 尚未完成
+
+- 未调用真实 MinerU 云端 API，也未运行真实本地 MinerU 解析。API 参数依据官方文档，命令与附件流程经过模拟验证。
+- 原生 Zotero 设置页的外观仍需安装后确认；浏览器预览使用同一 XHTML 内容、CSS 和设置脚本。
+- SVG 和外部 URL 图片暂不支持，遇到这些资源会报错。Markdown 回退保留 LaTeX 源码，不执行远程公式脚本。
+
+## 依据
+
+- https://www.zotero.org/support/dev/zotero_10_for_developers
+- 本机 Zotero 10.0.8 `omni.ja` 中的 MenuManager、PreferencePanes、Attachments、Prefs 接口。
+- https://mineru.net/doc/docs/
+- https://github.com/opendatalab/MinerU/blob/master/docs/en/usage/cli_tools.md

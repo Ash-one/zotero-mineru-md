@@ -1,0 +1,19 @@
+{
+  "manifest_version": 2,
+  "name": "MinerU Reader",
+  "version": "0.2.4",
+  "description": "Convert PDF attachments with MinerU and save self-contained HTML to the original Zotero item.",
+  "author": "Guanxu Zeng",
+  "applications": {
+    "zotero": {
+      "id": "zotero-mineru-md@example.com",
+      "strict_min_version": "9.0",
+      "strict_max_version": "10.0.*",
+      "update_url": "https://example.com/zotero-mineru-md/updates.json"
+    }
+  },
+  "icons": {
+    "48": "icon.svg",
+    "96": "icon.svg"
+  }
+}

@@ -1,0 +1,110 @@
+<!doctype html><meta charset="utf-8"><title>MinerU self-check</title>
+<pre id="report">Running…</pre>
+<script src="../vendor/marked.js"></script><script src="../bootstrap.js"></script>
+<script>
+(async () => {
+  const report = document.getElementById('report');
+  let count = 0;
+  function check(value, label) { if (!value) throw new Error(label); count++; }
+  async function rejects(fn, label) { let threw = false; try { await fn(); } catch { threw = true; } check(threw, label); }
+  const prefs = new Map();
+  const files = new Map([
+    ['/result/full.md', '# A paper\n\n![Figure](images/a.png)\n\n| A | B |\n|---|---|\n| 1 | 2 |'],
+    ['/result/images/a.png', new Uint8Array([137,80,78,71])]
+  ]);
+  const file = path => ({path, leafName:path.split('/').pop(), normalize() {},
+    contains: other => other.path.startsWith(path + '/'), exists: () => files.has(path), isFile: () => files.has(path)});
+  window.Ci = {nsIFileURL:1};
+  window.Services = {
+    io: {newURI(value, _, base) { const u = new URL(value,base?.spec); return {
+      spec:u.href, scheme:u.protocol.slice(0,-1), QueryInterface: () => ({file:file(decodeURIComponent(u.pathname))})}; }},
+    prefs: {getChildList: prefix => [...prefs.keys()].filter(k => k.startsWith(prefix)),
+      prefHasUserValue: name => prefs.has(name)}
+  };
+  window.Zotero = {
+    Prefs:{get:k=>prefs.get(k), set:(k,v)=>prefs.set(k,v)},
+    File:{pathToFile:file, pathToFileURI:p=>'file://'+p},
+    Items:{get:()=>({getField:()=> 'Parent paper'})},
+    Attachments:{importFromFile:async data => imports.push(data)},
+    Promise:{delay:async()=>{}}, isWin:false,
+    MenuManager:{registerMenu:data=>{menus.push(data);return data.menuID;},unregisterMenu(){}},
+    Libraries:{get:()=>({editable:true,filesEditable:true})}
+  };
+  window.PathUtils = {join:(...parts)=>parts.join('/')};
+  window.IOUtils = {readUTF8:async path=>files.get(path),read:async path=>{reads++; return files.get(path);},
+    writeUTF8:async(path,text)=>files.set(path,text),makeDirectory:async()=>{}};
+  let reads=0, imports=[], menus=[];
+  const m=MinerUMarkdown;
+  m.renderer={marked};
+  const result={root:'/result',markdownPath:'/result/full.md',htmlPath:null};
+  const path=await m.createStandaloneHTML(window,result,'Paper <title>');
+  let html=files.get(path);
+  check(html.includes('data:image/png;base64,iVBORw=='),'relative image embedded');
+  check(html.includes('<table>'),'Markdown table rendered');
+  check(html.includes('Paper &lt;title&gt;'),'title escaped');
+  check(html.includes("default-src 'none'"),'offline CSP');
+  await rejects(()=>m.embedImage('../private.png','/result/full.md','/result'),'parent traversal rejected');
+  await rejects(()=>m.embedImage('https://example.com/a.png','/result/full.md','/result'),'external image rejected');
+  await rejects(()=>m.embedImage('images/missing.png','/result/full.md','/result'),'missing image rejected');
+  await rejects(()=>m.embedImage('data:image/svg+xml;base64,PHN2Zz4=','/result/full.md','/result'),'active SVG data rejected');
+  await rejects(()=>m.embedImage('images/%2e%2e/%2e%2e/private.png','/result/full.md','/result'),'encoded traversal rejected');
+  files.set('/result/full.html','<h1>HTML</h1><script>bad()</scr'+'ipt><style>@import "https://evil.test/a.css";</style><iframe src="https://evil.test"></iframe><p onclick="bad()" style="background:url(https://evil.test)">Text</p><a href="javascript:bad()">bad</a><img src="images/a.png" srcset="https://evil.test/a.png 2x" onerror="bad()"><img src="images/a.png"><table><tr><td colspan="2">Table</td></tr></table><math><mfrac><mi>a</mi><mi>b</mi></mfrac></math>');
+  reads=0;
+  await m.createStandaloneHTML(window,{...result,htmlPath:'/result/full.html'},'HTML');
+  html=files.get(path);
+  let doc=new DOMParser().parseFromString(html,'text/html');
+  check(!doc.querySelector('script,iframe,object,embed,link'),'active elements removed');
+  check(!doc.querySelector('[onclick],[onerror],[srcset],[style]'),'unsafe attributes removed');
+  check(!doc.querySelector('a').hasAttribute('href'),'unsafe link removed');
+  check(doc.querySelector('td').getAttribute('colspan')==='2','table spans preserved');
+  check(!!doc.querySelector('math mfrac'),'MathML preserved');
+  check(reads===1,'duplicate image read once');
+  files.set('/result/full.html','<img src="data:image/png;base64,iVBORw==">');
+  await m.createStandaloneHTML(window,{...result,htmlPath:'/result/full.html'},'Data');
+  check(files.get(path).includes('data:image/png;base64,iVBORw=='),'embedded image preserved');
+  let body;
+  m.requestJSON=async(_,args)=>{body=args.body;return {data:{batch_id:'b'}};};
+  await m.createUploadBatch('paper.pdf','paper-id','test-token');
+  check(body.extra_formats[0]==='html','remote API requests HTML');
+  check(body.files[0].data_id==='paper-id','task identity');
+  m.requestJSON=async()=>({data:{extract_result:[{data_id:'other',state:'failed'},{data_id:'paper-id',state:'done'}]}});
+  check((await m.pollBatchResult('b','paper-id','t')).state==='done','polling uses correct file');
+  prefs.set('extensions.zotero-mineru-md.mode','local');
+  m.getOutputRoot=async()=>'/output';
+  m.convertWithLocalCLI=async()=>result;
+  m.createStandaloneHTML=async()=>'/result/mineru-reader.html';
+  const attachment={id:3,key:'PDFKEY',libraryID:1,parentItemID:12,getFilePathAsync:async()=>'/paper.pdf',getField:()=> 'PDF'};
+  await m.convertAttachment(window,{isRegularItem:()=>false},attachment);
+  check(imports.length===1 && imports[0].parentItemID===12,'HTML attached to original parent');
+  check(imports[0].contentType==='text/html','HTML attachment MIME');
+  prefs.set('extensions.zotero-mineru-md.maxPolls',1);
+  m.requestJSON=async()=>({data:{extract_result:[]}});
+  await rejects(()=>m.pollBatchResult('b','missing','t'),'poll timeout');
+  prefs.set('extensions.zotero-mineru-md.apiToken','existing');
+  prefs.set('extensions.zotero.extensions.zotero-mineru-md.apiToken','legacy');
+  prefs.set('extensions.zotero-mineru-md.mode','remote');
+  prefs.set('extensions.zotero.extensions.zotero-mineru-md.mode','local');
+  prefs.delete('extensions.zotero-mineru-md.mode');
+  m.migratePreferences();
+  check(prefs.get('extensions.zotero-mineru-md.mode')==='local','legacy preferences migrated');
+  check(prefs.get('extensions.zotero-mineru-md.apiToken')==='existing','new preferences not overwritten');
+  m.registerMenus();
+  check(menus.length===2 && menus.every(menu=>menu.menus?.[0].menuType==='menuitem'),'one valid menu per location');
+  let visible;
+  menus[0].menus[0].onShowing(null,{items:[{isRegularItem:()=>true}],setEnabled(){},setVisible:v=>visible=v,
+    get collectionTreeRow(){throw Error('Zotero 10 deprecated property');}});
+  check(visible,'Zotero 10 menu context works');
+  // ZIP traversal is rejected before writing; no native XPCOM dependency needed here.
+  window.Cc={};
+  for (let entry of ['../escape.md','/absolute.md','C:/escape.md','a\\b.md']) {
+    let pending=true;
+    await rejects(()=>m.extractZipTree({findEntries:()=>({hasMore:()=>pending,getNext:()=>{pending=false;return entry;}})},{}),'ZIP path rejected '+entry);
+  }
+  for (let meta of [{realSize:1,permissions:0o120777},{realSize:257*1024*1024,permissions:0o100644}]) {
+    let pending=true;
+    await rejects(()=>m.extractZipTree({findEntries:()=>({hasMore:()=>pending,getNext:()=>{pending=false;return 'x';}}),getEntry:()=>meta},{}),'unsafe ZIP entry rejected');
+  }
+  report.textContent=`PASS: ${count} assertions`;
+  document.title='PASS · MinerU self-check';
+})().catch(error=>{document.getElementById('report').textContent=error.stack; document.title='FAIL · MinerU self-check';});
+</script>

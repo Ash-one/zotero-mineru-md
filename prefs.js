@@ -1,0 +1,16 @@
+pref("extensions.zotero-mineru-md.mode", "remote");
+pref("extensions.zotero-mineru-md.apiToken", "");
+pref("extensions.zotero-mineru-md.apiBaseURL", "https://mineru.net");
+pref("extensions.zotero-mineru-md.modelVersion", "vlm");
+pref("extensions.zotero-mineru-md.isOCR", false);
+pref("extensions.zotero-mineru-md.enableFormula", true);
+pref("extensions.zotero-mineru-md.enableTable", true);
+pref("extensions.zotero-mineru-md.pollIntervalSeconds", 5);
+pref("extensions.zotero-mineru-md.maxPolls", 120);
+pref("extensions.zotero-mineru-md.command", "mineru");
+pref("extensions.zotero-mineru-md.outputDir", "");
+pref("extensions.zotero-mineru-md.backend", "hybrid-auto-engine");
+pref("extensions.zotero-mineru-md.lang", "ch");
+pref("extensions.zotero-mineru-md.extraArgs", "");
+pref("extensions.zotero-mineru-md.attachZip", false);
+pref("extensions.zotero-mineru-md.concurrency", 3);
