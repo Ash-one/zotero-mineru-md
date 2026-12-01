@@ -27,6 +27,14 @@ MinerU Reader 为 Zotero 9–10 中的 PDF 生成可离线阅读的 HTML。插�
 
 在「设置 → MinerU Reader → 云端 → 导出格式」中，可分别勾选 Word 和 LaTeX，默认只生成 HTML。所有勾选格式随同一次解析提交。Word 作为可编辑的 `.docx` 附件保存。LaTeX 以项目 ZIP 保存，解压整个项目后即可从 `.tex` 所在目录编辑或编译，图片和模板依赖保留结果包内的相对路径。这两个选项独立于「同时附加 ZIP」，后者用于保存完整解析包。[MinerU 云端格式说明](https://mineru.net/doc/docs/) · [官方 SDK 的 ZIP 读取逻辑](https://github.com/opendatalab/MinerU-Ecosystem/blob/main/sdk/go/zip.go)
 
+### 已签名的回调通知（可选）
+
+默认按设置的间隔查询 MinerU。若已有自己的公网 HTTPS 反向代理，可在云端设置的「回调通知」中启用通知，填写公开回调 URL 和 MinerU 个人中心的用户 UID。seed 留空时，插件为每次向云端申请上传地址生成独立随机值。也可以填写最多 64 位的英文字母、数字和下划线作为 seed。手填值保存在 Zotero 普通首选项中。
+
+配置代理时，仅转发该公开路径的 JSON POST 请求到 `http://127.0.0.1:23119/mineru-reader/callback`（使用 Zotero 实际的本机 HTTP 端口）。上游 Host 应为 `127.0.0.1:23119`。转发时保留 UTF-8 JSON 请求体，并发送按字节计算的 `Content-Length`。建议将代理接收的正文限制为 1 MiB。Zotero 保持监听本机回环地址，其他 Zotero 接口保持仅本地可见。
+
+每批上传前会显示回调目的地。MinerU 会将文献文件名、状态和可能包含的临时结果下载链接发往该地址。插件按 `SHA256(UID + seed + 原始 content 字符串)` 验签，并核对当前批次和文件 ID。合法通知会提前触发一次带 Token 的状态查询，相同通知再次送达时仍返回成功，只触发一次刷新。下载与导入始终采用状态查询返回的结果。代理离线、通知丢失或延迟时，正常的定时查询会继续。取消勾选会立即关闭本机回调端点，已经提交至云端的任务仍可能向原地址重试。[MinerU 回调协议](https://mineru.net/doc/docs/index_en/)
+
 ## 本地 CLI
 
 填写 `mineru`、`mineru-kit` 或可执行文件的绝对路径。若 Zotero 找不到终端里已安装的命令，使用安装环境中的绝对路径。

@@ -104,6 +104,7 @@ window.MinerUMarkdownPrefs = {
     let local = document.getElementById("mineru-mode").value === "local";
     document.getElementById("mineru-local").hidden = !local;
     document.getElementById("mineru-remote").hidden = local;
+    document.getElementById("mineru-callback-settings").hidden = !document.getElementById("mineru-callbackEnabled").checked;
   },
   saveInput(input) {
     if (!input.checkValidity()) {

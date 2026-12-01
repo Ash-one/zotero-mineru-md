@@ -40,6 +40,7 @@ var MinerUMarkdown = {
   shutdown(removeMenus = true) {
     this.stopped = true;
     this.running?.abort();
+    MinerUCallbacks.close();
     for (let controller of this.retryControllers) controller.abort();
     this.running = null;
     this.jobs = [];
@@ -201,6 +202,7 @@ var MinerUMarkdown = {
       concurrency: Math.max(1, Math.min(10, Math.trunc(Number(pref("concurrency"))) || 3)),
       modelVersion: pref("modelVersion") || "vlm", isOCR: !!pref("isOCR"),
       attachDocx: !!pref("attachDocx"), attachLatex: !!pref("attachLatex"),
+      callback: MinerUCallbacks.readSettings(pref),
       enableFormula: !!pref("enableFormula"), enableTable: !!pref("enableTable"),
       pollIntervalSeconds: Number(pref("pollIntervalSeconds")) || 5, maxPolls: Number(pref("maxPolls")) || 120
     });
@@ -227,8 +229,9 @@ var MinerUMarkdown = {
       let { mode, concurrency } = config;
       if (mode === "remote") {
         if (!config.token) throw new Error("请先在 MinerU Reader 设置中填写 API Token。");
+        let callbackNotice = config.callback ? `\nMinerU 将向 ${config.callback.url} 发送包含解析结果的通知。` : "";
         if (!Services.prompt.confirm(win, "上传 PDF 到 MinerU",
-          `本批将使用已配置的 API Token 连接 ${config.baseURL}，并上传 ${jobs.size} 个 PDF 供该服务解析。是否继续？`)) return;
+          `本批将使用已配置的 API Token 连接 ${config.baseURL}，并上传 ${jobs.size} 个 PDF 供该服务解析。${callbackNotice}\n是否继续？`)) return;
       }
       signal.throwIfAborted();
 
@@ -296,6 +299,7 @@ var MinerUMarkdown = {
     }
     finally {
       if (this.running === controller) {
+        MinerUCallbacks.close();
         this.running = null;
         this.notifyQueue();
       }
@@ -620,13 +624,14 @@ var MinerUMarkdown = {
     let fileName = this.pathBaseName(pdfPath) || "zotero.pdf";
     let dataID = `zotero-${attachment.key || attachment.id}-${Date.now()}`;
     let batch = await this.createUploadBatch(fileName, dataID, config, signal);
-    let uploadURL = batch.file_urls?.[0];
-    if (!uploadURL || !batch.batch_id) {
-      throw new Error("MinerU 未返回有效的 batch_id 或上传 URL。");
+    let result;
+    try {
+      let uploadURL = batch.file_urls?.[0];
+      if (!uploadURL || !batch.batch_id) throw new Error("MinerU 未返回有效的 batch_id 或上传 URL。");
+      await this.uploadFile(uploadURL, pdfPath, signal);
+      result = await this.pollBatchResult(batch.batch_id, dataID, config, update, signal);
     }
-
-    await this.uploadFile(uploadURL, pdfPath, signal);
-    let result = await this.pollBatchResult(batch.batch_id, dataID, config, update, signal);
+    finally { MinerUCallbacks.finish(batch.batch_id); }
     if (!result.full_zip_url) {
       throw new Error("MinerU 任务已完成，但未返回 full_zip_url。");
     }
@@ -650,12 +655,20 @@ var MinerUMarkdown = {
       enable_formula: config.enableFormula,
       enable_table: config.enableTable
     };
-    return this.requestJSON("/api/v4/file-urls/batch", {
+    let callback = MinerUCallbacks.forUpload(config.callback);
+    if (callback) {
+      body.callback = callback.url;
+      body.seed = callback.seed;
+    }
+    let response = await this.requestJSON("/api/v4/file-urls/batch", {
       method: "POST",
       config,
       signal,
       body
-    }).then(response => response.data);
+    });
+    signal?.throwIfAborted();
+    MinerUCallbacks.track(response.data?.batch_id, body.files, callback);
+    return response.data;
   },
 
   async uploadFile(uploadURL, pdfPath, signal) {
@@ -697,22 +710,32 @@ var MinerUMarkdown = {
       }
 
       if (i + 1 < maxPolls) {
-        await new Promise((resolve, reject) => {
-          signal?.throwIfAborted();
-          let timer = setTimeout(() => {
-            signal?.removeEventListener("abort", stop);
-            resolve();
-          }, pollIntervalSeconds * 1000);
-          function stop() {
-            clearTimeout(timer);
-            reject(signal.reason);
-          }
-          signal?.addEventListener("abort", stop, { once: true });
-        });
+        await this.waitForBatchPoll(batchID, pollIntervalSeconds * 1000, signal);
       }
     }
 
     throw new Error(`MinerU 解析超时：batch_id=${batchID}`);
+  },
+
+  waitForBatchPoll(batchID, delayMs, signal) {
+    signal?.throwIfAborted();
+    let batch = MinerUCallbacks.batches.get(batchID);
+    if (batch?.pending) {
+      batch.pending = false;
+      return Promise.resolve();
+    }
+    return new Promise((resolve, reject) => {
+      function done() {
+        clearTimeout(timer);
+        signal?.removeEventListener("abort", done);
+        if (batch) batch.wake = null;
+        if (signal?.aborted) reject(signal.reason);
+        else resolve();
+      }
+      let timer = setTimeout(done, delayMs);
+      if (batch) batch.wake = done;
+      signal?.addEventListener("abort", done, { once: true });
+    });
   },
 
   async downloadResultZip(zipURL, outputRoot, fileName, signal) {
@@ -997,6 +1020,104 @@ var MinerUMarkdown = {
 
   alert(win, title, message) {
     Services.prompt.alert(win, title, message);
+  }
+};
+
+var MinerUCallbacks = {
+  path: "/mineru-reader/callback",
+  enabledPref: "extensions.zotero-mineru-md.callbackEnabled",
+  batches: new Map(),
+
+  readSettings(pref) {
+    if (!pref("callbackEnabled")) return null;
+    let url;
+    try { url = new URL(String(pref("callbackURL") || "").trim()); }
+    catch (_) { throw new Error("请填写回调的公开 HTTPS 地址。"); }
+    if (url.protocol !== "https:" || url.username || url.password || /[?#]/.test(url.href)
+      || url.hostname === "[::1]" || /^127\./.test(url.hostname) || /(^|\.)localhost\.?$/i.test(url.hostname)) {
+      throw new Error("回调需要公开的 HTTPS 地址，请移除凭据、查询参数和片段。");
+    }
+    let uid = String(pref("callbackUID") || "").trim();
+    if (!uid) throw new Error("请填写 MinerU 个人中心的用户 UID，以验证回调签名。");
+    let seed = String(pref("callbackSeed") || "");
+    if (seed && !/^[a-zA-Z0-9_]{1,64}$/.test(seed)) {
+      throw new Error("回调 seed 最多 64 位，仅可含英文字母、数字和下划线。");
+    }
+    return Object.freeze({ url: url.href, uid, seed });
+  },
+
+  forUpload(settings) {
+    if (!settings || !Zotero.Prefs.get(this.enabledPref, true)) return null;
+    let endpoints = Zotero.Server?.Endpoints;
+    if (!endpoints) {
+      Zotero.debug("MinerU Reader: 本机回调端点不可用，继续轮询。");
+      return null;
+    }
+    if (!this.endpoint) {
+      if (endpoints[this.path]) throw new Error("Zotero 的 MinerU 回调路径已被占用。");
+      this.endpoint = class {
+        supportedMethods = ["POST"];
+        supportedDataTypes = ["application/json"];
+        init({ data }) { return MinerUCallbacks.receive(data); }
+      };
+      endpoints[this.path] = this.endpoint;
+      this.observer = Zotero.Prefs.registerObserver(this.enabledPref, enabled => {
+        if (!enabled) this.close();
+      }, true);
+    }
+    let seed = settings.seed || crypto.randomUUID().replace(/-/g, "");
+    return { ...settings, seed, endpoint: this.endpoint };
+  },
+
+  track(batchID, files, callback) {
+    // An allocation response may arrive after the user has disabled callbacks.
+    if (!callback || !batchID || callback.endpoint !== this.endpoint) return;
+    if (this.batches.has(batchID)) throw new Error("MinerU 返回了重复的活动 batch_id。");
+    this.batches.set(batchID, {
+      uid: callback.uid, seed: callback.seed, files: new Set(files.map(file => file.data_id)),
+      receipts: new Set(), pending: false, wake: null
+    });
+  },
+
+  async receive(data) {
+    if (typeof data?.content !== "string" || data.content.length > 1024 * 1024
+      || typeof data.checksum !== "string" || !/^[a-f\d]{64}$/i.test(data.checksum)) return 400;
+    let content;
+    try { content = JSON.parse(data.content); }
+    catch (_) { return 400; }
+    let batch = this.batches.get(content?.batch_id);
+    if (!batch) return 404;
+    let checksum = data.checksum.toLowerCase();
+    let signed = new TextEncoder().encode(batch.uid + batch.seed + data.content);
+    let digest = new Uint8Array(await crypto.subtle.digest("SHA-256", signed));
+    let difference = 0;
+    for (let i = 0; i < digest.length; i++) {
+      difference |= digest[i] ^ parseInt(checksum.slice(2 * i, 2 * i + 2), 16);
+    }
+    if (difference) return 403;
+    if (batch !== this.batches.get(content.batch_id)) return 404;
+    let results = content.extract_result ?? [content];
+    if (!Array.isArray(results) || !results.length || !results.every(row => batch.files.has(row?.data_id))) return 400;
+    if (batch.receipts.has(checksum)) return 200;
+    batch.receipts.add(checksum);
+    if (batch.wake) batch.wake();
+    else batch.pending = true;
+    return 200;
+  },
+
+  finish(batchID) {
+    let batch = this.batches.get(batchID);
+    if (!batch) return;
+    this.batches.delete(batchID);
+    batch.wake?.();
+  },
+
+  close() {
+    for (let id of this.batches.keys()) this.finish(id);
+    if (!this.endpoint) return;
+    if (Zotero.Server?.Endpoints?.[this.path] === this.endpoint) delete Zotero.Server.Endpoints[this.path];
+    Zotero.Prefs.unregisterObserver(this.observer);
+    this.endpoint = null;
   }
 };
 

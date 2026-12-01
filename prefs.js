@@ -16,3 +16,7 @@ pref("extensions.zotero-mineru-md.attachZip", false);
 pref("extensions.zotero-mineru-md.attachDocx", false);
 pref("extensions.zotero-mineru-md.attachLatex", false);
 pref("extensions.zotero-mineru-md.concurrency", 3);
+pref("extensions.zotero-mineru-md.callbackEnabled", false);
+pref("extensions.zotero-mineru-md.callbackURL", "");
+pref("extensions.zotero-mineru-md.callbackUID", "");
+pref("extensions.zotero-mineru-md.callbackSeed", "");
