@@ -26,7 +26,7 @@ window.MinerUMarkdownPrefs = {
     });
     this.updateMode();
     this.queueList = document.getElementById("mineru-queue-list");
-    this.queueList.addEventListener("click", event => this.retryZip(event));
+    this.queueList.addEventListener("click", event => this.retryAttachments(event));
     this.queueObserver = () => {
       if (this.queueFrame) return;
       this.queueFrame = window.requestAnimationFrame(() => {
@@ -62,8 +62,9 @@ window.MinerUMarkdownPrefs = {
       if (row.dataset.jobId !== String(job.id) || heading.firstElementChild.textContent !== job.title) {
         row.dataset.jobId = job.id;
         heading.firstElementChild.textContent = job.title;
-        retry.setAttribute("aria-label", `为《${job.title}》补存 ZIP`);
       }
+      if (job.retryLabel && retry.textContent !== job.retryLabel) retry.textContent = job.retryLabel;
+      if (job.retryable) retry.setAttribute("aria-label", `为《${job.title}》${job.retryLabel}`);
       if (heading.lastElementChild.textContent !== label) heading.lastElementChild.textContent = label;
       const description = job.detail === label ? "" : job.detail;
       if (detail.textContent !== description) detail.textContent = description;
@@ -80,14 +81,14 @@ window.MinerUMarkdownPrefs = {
     const summary = document.getElementById("mineru-queue-summary");
     if (summary.textContent !== text) summary.textContent = text;
   },
-  async retryZip(event) {
+  async retryAttachments(event) {
     const button = event.target.closest("button");
     if (!button || button.disabled) return;
     const row = button.closest("li");
     const jobId = row.dataset.jobId;
     button.disabled = true;
     try {
-      await Zotero.MinerUReaderQueue.retryZip(Number(jobId));
+      await Zotero.MinerUReaderQueue.retryAttachments(Number(jobId));
     }
     catch (err) {
       Zotero.logError(err);

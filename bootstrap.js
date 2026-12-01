@@ -15,7 +15,7 @@ var MinerUMarkdown = {
     this.stopped = false;
     Zotero.MinerUReaderQueue = {
       getSnapshot: () => this.getQueueSnapshot(),
-      retryZip: id => this.retryZip(id)
+      retryAttachments: id => this.retryAttachments(id)
     };
     this.migratePreferences();
     let scope = { module: { exports: {} }, exports: {} };
@@ -52,9 +52,11 @@ var MinerUMarkdown = {
   getQueueSnapshot() {
     return {
       mode: this.queueMode || null,
-      jobs: this.jobs.map(({id, title, state, detail, zip}) => ({
-        id, title, state, detail, retryable: !!zip && state === "partial" && !this.running
-      }))
+      jobs: this.jobs.map(({id, title, state, detail, pending}) => {
+        let retry = pending?.filter(output => output.path).map(output => output.label).join("、");
+        return { id, title, state, detail, retryable: !!retry && state === "partial" && !this.running,
+          retryLabel: retry ? `补存 ${retry}` : "" };
+      })
     };
   },
 
@@ -198,6 +200,7 @@ var MinerUMarkdown = {
       baseURL: this.normalizeAPIBaseURL(pref("apiBaseURL")), token: (pref("apiToken") || "").trim(),
       concurrency: Math.max(1, Math.min(10, Math.trunc(Number(pref("concurrency"))) || 3)),
       modelVersion: pref("modelVersion") || "vlm", isOCR: !!pref("isOCR"),
+      attachDocx: !!pref("attachDocx"), attachLatex: !!pref("attachLatex"),
       enableFormula: !!pref("enableFormula"), enableTable: !!pref("enableTable"),
       pollIntervalSeconds: Number(pref("pollIntervalSeconds")) || 5, maxPolls: Number(pref("maxPolls")) || 120
     });
@@ -254,12 +257,12 @@ var MinerUMarkdown = {
           signal.throwIfAborted();
           let library = Zotero.Libraries.get(attachment.libraryID);
           if (!library.editable || !library.filesEditable) throw new Error("当前文献库没有添加附件的权限。");
-          let pendingZip = await this.convertAttachment(win, item, attachment, update, config, signal);
+          let pending = await this.convertAttachment(win, item, attachment, update, config, signal);
           signal.throwIfAborted();
-          if (pendingZip) {
-            status.zip = pendingZip.zip;
+          if (pending?.length) {
+            status.pending = pending;
             partial++;
-            update(`HTML 已保存，ZIP 未保存：${pendingZip.error}`, "partial");
+            update(this.describePending(pending), "partial");
           }
           else {
             completed++;
@@ -281,7 +284,7 @@ var MinerUMarkdown = {
       };
       await Promise.all(Array.from({ length: Math.min(concurrency, queue.length) }, worker));
       if (signal.aborted || win.closed) return;
-      progress.changeHeadline(`MinerU · 完成 ${completed}/${jobs.size}` + (partial ? ` · ${partial} 篇可在设置页补存 ZIP` : ""));
+      progress.changeHeadline(`MinerU · 完成 ${completed}/${jobs.size}` + (partial ? ` · ${partial} 篇部分保存，详见设置页` : ""));
       progress.startCloseTimer(failures.length || partial ? 15000 : 6000);
       if (failures.length) this.alert(win, "MinerU Reader", `已完成 ${completed} 个，失败 ${failures.length} 个。\n\n${failures.join("\n\n")}`);
     }
@@ -355,22 +358,26 @@ var MinerUMarkdown = {
         file: htmlPath, libraryID: attachment.libraryID, parentItemID: parentID,
         contentType: "text/html", charset: "utf-8", title: `${title} · MinerU HTML`
       });
-      if (config.attachZip && (result.zipPath || result.markdownPath)) {
-        let zip = { path: result.zipPath || `${outputRoot}-markdown.zip`,
-          packFrom: result.zipPath ? null : result.root, libraryID: attachment.libraryID,
-          parentID, title: `${title} · MinerU Markdown + 图片` };
-        try {
-          update("HTML 已保存，正在保存 ZIP");
-          await this.saveZip(zip, signal);
-        }
-        catch (err) {
-          signal.throwIfAborted();
-          let error = err.message || String(err);
-          events.push(`${new Date().toISOString()} HTML 已保存，ZIP 未保存：${error}`);
-          Zotero.logError(err);
-          return { zip, error };
-        }
+      let common = { libraryID: attachment.libraryID, parentID };
+      let outputs = [];
+      if (config.attachZip) {
+        outputs.push({ ...common, label: "ZIP", title: `${title} · MinerU Markdown + 图片`,
+          contentType: "application/zip", path: result.zipPath || (result.markdownPath && `${outputRoot}-markdown.zip`),
+          packFrom: result.zipPath ? null : result.root });
       }
+      if (config.attachDocx) {
+        outputs.push({ ...common, label: "Word", title: `${title} · MinerU Word`, path: result.docxPath,
+          contentType: "application/vnd.openxmlformats-officedocument.wordprocessingml.document" });
+      }
+      if (config.attachLatex) {
+        outputs.push({ ...common, label: "LaTeX", title: `${title} · MinerU LaTeX 项目`, contentType: "application/zip",
+          path: result.texPath && PathUtils.join(outputRoot, "latex-project.zip"), packFrom: result.root,
+          omit: [result.htmlPath, result.markdownPath, result.docxPath, htmlPath] });
+      }
+      if (outputs.length) update("HTML 已保存，正在保存附加格式");
+      let pending = await this.saveAttachments(outputs, signal);
+      if (pending.length) update(this.describePending(pending));
+      return pending;
     }
     catch (err) {
       events.push(`${new Date().toISOString()} ERROR ${err.message || err}\n${err.stack || ""}`);
@@ -384,20 +391,45 @@ var MinerUMarkdown = {
     }
   },
 
-  async saveZip(zip, signal) {
+  describePending(pending) {
+    return "HTML 已保存。" + pending.map(output => `${output.label} 未保存：${output.error}`).join("。");
+  },
+
+  async saveAttachments(outputs, signal) {
+    let pending = [];
+    for (let output of outputs) {
+      signal.throwIfAborted();
+      if (output.path) {
+        try {
+          await this.saveOutput(output, signal);
+          continue;
+        }
+        catch (err) {
+          signal.throwIfAborted();
+          output.error = err.message || String(err);
+          Zotero.logError(err);
+        }
+      }
+      else output.error = "解析结果包未包含此格式";
+      pending.push(output);
+    }
+    return pending;
+  },
+
+  async saveOutput(output, signal) {
     signal.throwIfAborted();
-    if (zip.packFrom) {
-      await this.packLocalZip(zip.packFrom, zip.path, signal);
-      zip.packFrom = null;
+    if (output.packFrom) {
+      await this.packLocalZip(output.packFrom, output.path, signal, output.omit);
+      output.packFrom = null;
     }
     signal.throwIfAborted();
     await Zotero.Attachments.importFromFile({
-      file: zip.path, libraryID: zip.libraryID, parentItemID: zip.parentID,
-      contentType: "application/zip", title: zip.title
+      file: output.path, libraryID: output.libraryID, parentItemID: output.parentID,
+      contentType: output.contentType, title: output.title
     });
   },
 
-  async packLocalZip(root, zipPath, signal) {
+  async packLocalZip(root, zipPath, signal, omit = []) {
     let writer = Cc["@mozilla.org/zipwriter;1"].createInstance(Ci.nsIZipWriter);
     let tempPath = await IOUtils.createUniqueFile(PathUtils.parent(zipPath), "mineru-pack.tmp", 0o600);
     try {
@@ -409,6 +441,7 @@ var MinerUMarkdown = {
           signal.throwIfAborted();
           let { path, prefix } = directories.pop();
           for (let child of await IOUtils.getChildren(path)) {
+            if (omit.includes(child)) continue;
             let file = Zotero.File.pathToFile(child);
             if (file.leafName.startsWith(".") || file.isSymlink() || file.isHidden()) continue;
             let entry = prefix + file.leafName;
@@ -439,23 +472,18 @@ var MinerUMarkdown = {
     }
   },
 
-  async retryZip(id) {
+  async retryAttachments(id) {
     let job = this.jobs.find(job => job.id === id);
-    if (this.stopped || this.running || job?.state !== "partial" || !job.zip) return;
+    if (this.stopped || this.running || job?.state !== "partial" || !job.pending?.some(output => output.path)) return;
     let win = Zotero.getMainWindow();
     let controller = new win.AbortController();
     this.retryControllers.add(controller);
-    this.setJobState(job, "running", "正在补存 ZIP");
+    this.setJobState(job, "running", "正在补存附件");
     try {
-      await this.saveZip(job.zip, controller.signal);
+      job.pending = await this.saveAttachments(job.pending, controller.signal);
       if (controller.signal.aborted) return;
-      delete job.zip;
-      this.setJobState(job, "saved", "HTML 和 ZIP 已保存");
-    }
-    catch (err) {
-      if (controller.signal.aborted) return;
-      Zotero.logError(err);
-      this.setJobState(job, "partial", `HTML 已保存，ZIP 未保存：${err.message || err}`);
+      if (job.pending.length) this.setJobState(job, "partial", this.describePending(job.pending));
+      else this.setJobState(job, "saved", "全部附件已保存");
     }
     finally {
       this.retryControllers.delete(controller);
@@ -616,7 +644,7 @@ var MinerUMarkdown = {
         data_id: dataID,
         is_ocr: config.isOCR
       }],
-      extra_formats: ["html"],
+      extra_formats: ["html", ...(config.attachDocx ? ["docx"] : []), ...(config.attachLatex ? ["latex"] : [])],
       model_version: config.modelVersion,
       language: config.lang || "ch",
       enable_formula: config.enableFormula,
@@ -745,9 +773,13 @@ var MinerUMarkdown = {
 
       this.extractZipTree(reader, resultDir);
 
+      let docxEntry = this.findZipEntry(reader, ".docx", true);
+      let texEntry = this.findZipEntry(reader, ".tex", true);
       return {
         markdownPath: entryName ? PathUtils.join(resultDir.path, ...entryName.split("/")) : null,
         htmlPath: htmlEntry ? PathUtils.join(resultDir.path, ...htmlEntry.split("/")) : null,
+        docxPath: docxEntry ? PathUtils.join(resultDir.path, ...docxEntry.split("/")) : null,
+        texPath: texEntry ? PathUtils.join(resultDir.path, ...texEntry.split("/")) : null,
         zipPath,
         root: resultDir.path
       };

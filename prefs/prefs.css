@@ -29,6 +29,9 @@
 .mineru-token button { width: auto; cursor: pointer; }
 .mineru-grid { display: grid; grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr); gap: 16px; }
 .mineru-check { display: flex; align-items: flex-start; gap: 8px; margin: 10px 0; }
+.mineru-formats { margin: 0 0 16px; padding: 10px 14px 4px; border: 1px solid var(--mineru-line); border-radius: 7px; }
+.mineru-formats legend { padding: 0 4px; font-weight: 600; }
+.mineru-formats p { margin: 0; }
 .mineru-check input { accent-color: var(--mineru-accent); margin: 3px 0 0; flex-shrink: 0; }
 .mineru-notice { padding: 10px 12px; border-radius: 7px; background: color-mix(in srgb, currentColor 5%, transparent); }
 .mineru-help { font-size: 12px; opacity: .7; }

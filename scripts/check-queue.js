@@ -105,13 +105,14 @@ async function checkZipRetry() {
   const convert = () => plugin.convertAttachment(win,{isRegularItem:()=>false},attachment,()=>{},
     {mode:'local',attachZip:true,outputDir:'/result'},controller.signal);
   const partial = await convert();
-  assert.match(partial.error,/disk full/);
+  assert.match(partial[0].error,/disk full/);
   assert.deepEqual(imports,['text/html']);
-  plugin.jobs = [{id:1,title:'文献',state:'partial',detail:partial.error,zip:partial.zip}];
-  await plugin.retryZip(1);
+  plugin.jobs = [{id:1,title:'文献',state:'partial',detail:plugin.describePending(partial),pending:partial}];
+  assert.equal(plugin.getQueueSnapshot().jobs[0].retryLabel,'补存 ZIP');
+  await plugin.retryAttachments(1);
   assert.equal(plugin.getQueueSnapshot().jobs[0].retryable,true);
   rejectZip = false;
-  await Promise.all([plugin.retryZip(1),plugin.retryZip(1)]);
+  await Promise.all([plugin.retryAttachments(1),plugin.retryAttachments(1)]);
   assert.deepEqual(imports,['text/html','application/zip']);
   assert.equal(conversions,1);
   assert.equal(states.at(-1).jobs[0].state,'saved');
@@ -121,7 +122,7 @@ async function checkZipRetry() {
   assert.deepEqual(imports,['text/html','application/zip']);
 
   const root = '/result/assets', temp = '/result/mineru-pack.tmp';
-  const localZip = {path:'/result/doc.zip',packFrom:root,libraryID:1,parentID:2,title:'文献'};
+  const localZip = {contentType:'application/zip',path:'/result/doc.zip',packFrom:root,libraryID:1,parentID:2,title:'文献'};
   const entries = [], removed = [], moved = [];
   let status = 1, closed = 0, stopPacking = null;
   scope.PathUtils = {parent:path.posix.dirname};
@@ -144,18 +145,18 @@ async function checkZipRetry() {
     close() { closed++; }
   })}};
   const packSignal = new AbortController().signal;
-  await assert.rejects(plugin.saveZip(localZip,packSignal),/写入 ZIP 失败/);
+  await assert.rejects(plugin.saveOutput(localZip,packSignal),/写入 ZIP 失败/);
   assert.deepEqual(entries,['full.md','images/图.png']);
   assert.deepEqual(removed,[temp]);
   assert.equal(localZip.packFrom,root);
   status = 0;
   stopPacking = new AbortController();
-  await assert.rejects(plugin.saveZip(localZip,stopPacking.signal),{name:'AbortError'});
+  await assert.rejects(plugin.saveOutput(localZip,stopPacking.signal),{name:'AbortError'});
   assert.deepEqual(removed,[temp,temp]);
   assert.deepEqual(moved,[]);
   assert.deepEqual(imports,['text/html','application/zip']);
   stopPacking = null;
-  await plugin.saveZip(localZip,packSignal);
+  await plugin.saveOutput(localZip,packSignal);
   assert.equal(closed,3);
   assert.deepEqual(moved,[[temp,localZip.path]]);
   assert.equal(localZip.packFrom,null);

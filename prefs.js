@@ -13,4 +13,6 @@ pref("extensions.zotero-mineru-md.backend", "hybrid-auto-engine");
 pref("extensions.zotero-mineru-md.lang", "ch");
 pref("extensions.zotero-mineru-md.extraArgs", "");
 pref("extensions.zotero-mineru-md.attachZip", false);
+pref("extensions.zotero-mineru-md.attachDocx", false);
+pref("extensions.zotero-mineru-md.attachLatex", false);
 pref("extensions.zotero-mineru-md.concurrency", 3);
