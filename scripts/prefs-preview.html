@@ -1,5 +1,17 @@
 <!doctype html><html lang="zh-CN"><meta charset="utf-8"><title>MinerU Reader · 设置预览</title><link rel="stylesheet" href="../prefs/prefs.css"><style>body{margin:0;background:Canvas;color:CanvasText;color-scheme:light dark;padding:32px;display:flex;justify-content:center}.mineru-pane{width:760px}</style><div class="mineru-pane">
   <header class="mineru-heading"><img id="mineru-pref-icon" alt=""/><div><h1>MinerU Reader</h1><p>让论文成为一份可离线阅读的网页。</p></div><span class="mineru-badge">Zotero 10</span></header>
+  <section class="mineru-card" aria-labelledby="mineru-queue-heading">
+    <h2 id="mineru-queue-heading">转换队列</h2>
+    <p id="mineru-queue-summary" role="status">暂无转换任务</p>
+    <ul id="mineru-queue-list" aria-labelledby="mineru-queue-heading"></ul>
+    <template id="mineru-queue-row">
+      <li>
+        <div class="mineru-job-heading"><strong></strong><span></span></div>
+        <div class="mineru-job-detail"></div>
+        <button type="button" hidden>补存 ZIP</button>
+      </li>
+    </template>
+  </section>
   <section class="mineru-card mineru-result"><div class="mineru-eyebrow">转换结果</div><h2>PDF → HTML · 图片随文保存</h2><p>单文件 HTML 自动附加到原文献条目，可随 Zotero 附件同步。原始 PDF 保留。</p><label class="mineru-check"><input type="checkbox" data-pref="extensions.zotero-mineru-md.attachZip"/><span>同时附加 ZIP（Markdown + 图片，默认关闭）</span></label></section>
   <section class="mineru-card"><h2>解析服务</h2><div class="mineru-field"><label for="mineru-mode">运行方式</label><select id="mineru-mode" data-pref="extensions.zotero-mineru-md.mode"><option value="remote">MinerU 云端 API</option><option value="local">本地 MinerU CLI</option></select></div>
     <div id="mineru-remote"><p class="mineru-notice">云端模式会将选中的 PDF 上传到下方服务。首次转换前请确认文件可上传。</p><div class="mineru-field"><label for="mineru-apiToken">API Token</label><div class="mineru-token"><input id="mineru-apiToken" data-pref="extensions.zotero-mineru-md.apiToken" type="password" placeholder="粘贴 Token，无需 Bearer 前缀"/><button id="mineru-toggle-token" type="button" aria-label="显示 API Token" aria-pressed="false">显示</button></div></div><div class="mineru-grid"><div class="mineru-field"><label for="mineru-apiBaseURL">服务地址</label><input id="mineru-apiBaseURL" data-pref="extensions.zotero-mineru-md.apiBaseURL" type="url" placeholder="https://mineru.net"/></div><div class="mineru-field"><label for="mineru-modelVersion">解析模型</label><select id="mineru-modelVersion" data-pref="extensions.zotero-mineru-md.modelVersion"><option value="vlm">VLM · 推荐</option><option value="pipeline">Pipeline</option></select></div></div>
@@ -14,4 +26,27 @@
 const values = new Map();
 window.Zotero={Prefs:{get:key=>values.get(key),set:(key,v)=>values.set(key,v)},PreferencePanes:{pluginPanes:[{pluginID:'zotero-mineru-md@example.com',image:'../icon.svg'}]}};
 window.pref=(k,v)=>values.set(k,v);
-</script><script src="../prefs.js"></script><script src="../prefs/prefs.js"></script><script>MinerUMarkdownPrefs.init();</script></html>
+const events = new EventTarget();
+window.Services = {obs: {
+  addObserver: (callback, topic) => events.addEventListener(topic, callback),
+  removeObserver: (callback, topic) => events.removeEventListener(topic, callback)
+}};
+const jobs = [
+  {id: 1, title: "示例文献 A", state: "running", detail: "正在内嵌图片"},
+  {id: 2, title: "示例文献 B", state: "partial", detail: "已保存 HTML。ZIP 保存失败。", retryable: true},
+  {id: 3, title: "示例文献 C", state: "waiting", detail: ""}
+];
+Zotero.MinerUReaderQueue = {
+  getSnapshot: () => ({mode: "local", jobs}),
+  async retryZip(id) {
+    const job = jobs.find(job => job.id === id);
+    Object.assign(job, {state: "saved", detail: "HTML 和 ZIP 已保存", retryable: false});
+    events.dispatchEvent(new Event("zotero-mineru-md-queue-changed"));
+  }
+};
+</script><script src="../prefs.js"></script><script src="../prefs/prefs.js"></script><script>
+MinerUMarkdownPrefs.init();
+const rows = document.querySelectorAll("#mineru-queue-list > li");
+console.assert(rows.length === jobs.length && !rows[1].querySelector("button").hidden, "队列应恢复全部任务并支持补存");
+window.addEventListener("unload", () => MinerUMarkdownPrefs.unload(), {once: true});
+</script></html>

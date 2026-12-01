@@ -1,7 +1,20 @@
 <vbox xmlns="http://www.mozilla.org/keymaster/gatekeeper/there.is.only.xul"
-      xmlns:html="http://www.w3.org/1999/xhtml" onload="window.MinerUMarkdownPrefs.init()">
+      xmlns:html="http://www.w3.org/1999/xhtml" onload="window.MinerUMarkdownPrefs.init()"
+      onunload="window.MinerUMarkdownPrefs.unload()">
 <html:div class="mineru-pane">
   <html:header class="mineru-heading"><html:img id="mineru-pref-icon" alt=""/><html:div><html:h1>MinerU Reader</html:h1><html:p>让论文成为一份可离线阅读的网页。</html:p></html:div><html:span class="mineru-badge">Zotero 10</html:span></html:header>
+  <html:section class="mineru-card" aria-labelledby="mineru-queue-heading">
+    <html:h2 id="mineru-queue-heading">转换队列</html:h2>
+    <html:p id="mineru-queue-summary" role="status">暂无转换任务</html:p>
+    <html:ul id="mineru-queue-list" aria-labelledby="mineru-queue-heading"></html:ul>
+    <html:template id="mineru-queue-row">
+      <html:li>
+        <html:div class="mineru-job-heading"><html:strong></html:strong><html:span></html:span></html:div>
+        <html:div class="mineru-job-detail"></html:div>
+        <html:button type="button" hidden="hidden">补存 ZIP</html:button>
+      </html:li>
+    </html:template>
+  </html:section>
   <html:section class="mineru-card mineru-result"><html:div class="mineru-eyebrow">转换结果</html:div><html:h2>PDF → HTML · 图片随文保存</html:h2><html:p>单文件 HTML 自动附加到原文献条目，可随 Zotero 附件同步。原始 PDF 保留。</html:p><html:label class="mineru-check"><html:input type="checkbox" data-pref="extensions.zotero-mineru-md.attachZip"/><html:span>同时附加 ZIP（Markdown + 图片，默认关闭）</html:span></html:label></html:section>
   <html:section class="mineru-card"><html:h2>解析服务</html:h2><html:div class="mineru-field"><html:label for="mineru-mode">运行方式</html:label><html:select id="mineru-mode" data-pref="extensions.zotero-mineru-md.mode"><html:option value="remote">MinerU 云端 API</html:option><html:option value="local">本地 MinerU CLI</html:option></html:select></html:div>
     <html:div id="mineru-remote"><html:p class="mineru-notice">云端模式会将选中的 PDF 上传到下方服务。首次转换前请确认文件可上传。</html:p><html:div class="mineru-field"><html:label for="mineru-apiToken">API Token</html:label><html:div class="mineru-token"><html:input id="mineru-apiToken" data-pref="extensions.zotero-mineru-md.apiToken" type="password" placeholder="粘贴 Token，无需 Bearer 前缀"/><html:button id="mineru-toggle-token" type="button" aria-label="显示 API Token" aria-pressed="false">显示</html:button></html:div></html:div><html:div class="mineru-grid"><html:div class="mineru-field"><html:label for="mineru-apiBaseURL">服务地址</html:label><html:input id="mineru-apiBaseURL" data-pref="extensions.zotero-mineru-md.apiBaseURL" type="url" placeholder="https://mineru.net"/></html:div><html:div class="mineru-field"><html:label for="mineru-modelVersion">解析模型</html:label><html:select id="mineru-modelVersion" data-pref="extensions.zotero-mineru-md.modelVersion"><html:option value="vlm">VLM · 推荐</html:option><html:option value="pipeline">Pipeline</html:option></html:select></html:div></html:div>

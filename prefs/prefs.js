@@ -1,4 +1,9 @@
 window.MinerUMarkdownPrefs = {
+  queueTopic: "zotero-mineru-md-queue-changed",
+  stateLabels: {
+    waiting: "等待中", running: "处理中", saved: "已保存",
+    failed: "失败", partial: "部分保存", cancelled: "已取消"
+  },
   init() {
     this.status = document.getElementById("zotero-mineru-md-save-status");
     let icon = document.getElementById("mineru-pref-icon");
@@ -20,6 +25,79 @@ window.MinerUMarkdownPrefs = {
       event.target.setAttribute("aria-pressed", String(visible));
     });
     this.updateMode();
+    this.queueList = document.getElementById("mineru-queue-list");
+    this.queueList.addEventListener("click", event => this.retryZip(event));
+    this.queueObserver = () => {
+      if (this.queueFrame) return;
+      this.queueFrame = window.requestAnimationFrame(() => {
+        this.queueFrame = null;
+        this.renderQueue();
+      });
+    };
+    Services.obs.addObserver(this.queueObserver, this.queueTopic);
+    this.renderQueue();
+  },
+  unload() {
+    if (this.queueObserver) Services.obs.removeObserver(this.queueObserver, this.queueTopic);
+    window.cancelAnimationFrame(this.queueFrame);
+    this.queueObserver = null;
+    this.queueList = null;
+    clearTimeout(this.statusTimer);
+  },
+  renderQueue() {
+    const { mode, jobs } = Zotero.MinerUReaderQueue?.getSnapshot() ?? { mode: null, jobs: [] };
+    const counts = new Map();
+    const list = this.queueList;
+    const template = document.getElementById("mineru-queue-row");
+    while (list.children.length > jobs.length) list.lastElementChild.remove();
+    for (const [index, job] of jobs.entries()) {
+      counts.set(job.state, (counts.get(job.state) || 0) + 1);
+      let row = list.children[index];
+      if (!row) {
+        row = template.content.firstElementChild.cloneNode(true);
+        list.appendChild(row);
+      }
+      const [heading, detail, retry] = row.children;
+      const label = this.stateLabels[job.state];
+      if (row.dataset.jobId !== String(job.id) || heading.firstElementChild.textContent !== job.title) {
+        row.dataset.jobId = job.id;
+        heading.firstElementChild.textContent = job.title;
+        retry.setAttribute("aria-label", `为《${job.title}》补存 ZIP`);
+      }
+      if (heading.lastElementChild.textContent !== label) heading.lastElementChild.textContent = label;
+      const description = job.detail === label ? "" : job.detail;
+      if (detail.textContent !== description) detail.textContent = description;
+      retry.hidden = !job.retryable;
+    }
+    let text = "暂无转换任务";
+    if (jobs.length) {
+      const parts = [`${mode === "local" ? "本地" : "云端"} · 共 ${jobs.length} 篇`];
+      for (const [state, label] of Object.entries(this.stateLabels)) {
+        if (counts.has(state)) parts.push(`${label} ${counts.get(state)}`);
+      }
+      text = parts.join(" · ");
+    }
+    const summary = document.getElementById("mineru-queue-summary");
+    if (summary.textContent !== text) summary.textContent = text;
+  },
+  async retryZip(event) {
+    const button = event.target.closest("button");
+    if (!button || button.disabled) return;
+    const row = button.closest("li");
+    const jobId = row.dataset.jobId;
+    button.disabled = true;
+    try {
+      await Zotero.MinerUReaderQueue.retryZip(Number(jobId));
+    }
+    catch (err) {
+      Zotero.logError(err);
+      if (this.queueList && row.dataset.jobId === jobId) {
+        row.querySelector(".mineru-job-detail").textContent = err.message || String(err);
+      }
+    }
+    finally {
+      button.disabled = false;
+    }
   },
   updateMode() {
     let local = document.getElementById("mineru-mode").value === "local";

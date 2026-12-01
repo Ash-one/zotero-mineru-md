@@ -1,91 +1,73 @@
 # MinerU Reader
 
-Zotero 9–10 插件。选中文献或 PDF 附件，通过 MinerU 解析 PDF，生成图片内嵌的单文件 HTML，并作为存储附件添加到原文献条目下。保留原始 PDF。
+MinerU Reader 为 Zotero 9–10 中的 PDF 生成可离线阅读的 HTML。插件将图片嵌入同一个 HTML 文件，再把它作为存储附件添加到原文献下。你可以选择 MinerU 云端 API，或使用已在本机安装的 MinerU CLI。
 
 ## 安装与使用
 
-1. 在 Zotero「工具 → 插件」中，通过齿轮菜单「从文件安装插件」选择 `zotero-mineru-md.xpi`，可覆盖升级 0.1.x。
-2. 在设置中打开 **MinerU Reader**，选择运行方式。
-3. 云端模式填写 [MinerU API Token](https://mineru.net/apiManage)，无需 `Bearer` 前缀。转换时会把 PDF 上传到配置的服务，每批上传前显示确认。
-4. 选中带本地 PDF 的文献，或直接选中 PDF，右键选择「用 MinerU 生成阅读版 HTML」。也可从工具菜单启动。
-5. 转换成功后，原文献下出现 `文献标题 · MinerU HTML`。HTML 中的图片使用 data URI，文件复制到其他设备后仍可离线查看。
+1. 在 Zotero 的「工具 → 插件」中打开齿轮菜单，选择「从文件安装插件」，载入 `zotero-mineru-md.xpi`。首次公开发布后，也可以从 [GitHub Releases](https://github.com/Ash-one/zotero-mineru-md/releases) 下载安装包。
+2. 打开「设置 → MinerU Reader」，选择云端或本地。云端模式需要 [MinerU API Token](https://mineru.net/apiManage)，填写时省略 `Bearer` 前缀。本地模式需要先安装 MinerU 和模型。
+3. 选中文献或 PDF 附件，右键选择「用 MinerU 生成阅读版 HTML」。也可以从工具菜单启动。云端模式每批会显示文件数和服务地址，确认后开始上传。
+4. 转换完成后，在原文献下打开「文献标题 · MinerU HTML」。独立 PDF 的转换结果保存为同一文献库中的独立附件。原始 PDF 保留。
 
-可批量选择。每个文献默认处理找到的第一个本地 PDF；需要指定某个附件时直接选择该 PDF。重复选择同一 PDF 会合并为一次任务。单篇失败后继续处理其他条目，结束时列出失败原因。独立 PDF 没有父文献时，HTML 作为同库独立附件保存。
+可以一次选中多篇文献。选中文献会处理其首个本地 PDF；要指定附件，可以直接选中该 PDF。同一批次内重复选择会自动合并。
 
-## 输出与同步
+## 批次与队列
 
-- **HTML 始终作为存储附件导入 Zotero**，可随 Zotero 的附件同步。文件同步仍需用户配置 Zotero Storage / WebDAV。
-- 可选「同时附加 ZIP（Markdown + 图片，默认关闭）」，保存完整解析包，避免只复制 `.md` 导致图片丢失。
-- 默认解析结果保存于 Zotero 数据目录的 `mineru-md-output/<libraryID>-<attachmentKey>-<timestamp>/`。可在设置中指定其他目录，每次运行独立保存，不覆盖历史结果。
-- HTML 的字体、表格、图片自适应屏幕，并支持深浅色和打印。为保证离线性，移除源 HTML 的脚本、样式和事件属性，使用插件自己的阅读样式。
-- 图片支持 PNG、JPEG、GIF、WebP、BMP、AVIF 和相应的 Base64 data URI。缺失图片、外部图片 URL、SVG 图片会明确报错；不会生成已知断图的 HTML，也不会为嵌图额外访问外部地址。
-- 原生 HTML 中的 MathML 会保留。源结果依赖 JavaScript 的公式渲染在离线附件中不执行；Markdown 回退的 LaTeX 保留源码。
+在插件设置的「转换队列」中可查看本批的文献、处理阶段和单篇失败原因。云端默认同时处理 3 篇，可设为 1–10 篇。本地 CLI 逐篇运行。单篇失败后，队列会继续处理其余文件。
 
-## 运行方式
+每批开始时固定转换设置，包括运行方式、服务地址、Token、解析参数和输出目录。途中切换云端或本地模式、更换 Token 等改动均从下一批生效。禁用插件或退出 Zotero 会停止派发新任务及发起后续附件导入。已提交的云端计算或本地 CLI 启动的子进程仍可能继续运行。
 
-### 云端 API（默认）
+如果 HTML 已导入而 ZIP 保存失败，当前批次结束后可以在设置页点击「补存 ZIP」。插件使用本机已有的解析结果补存 ZIP，保留已导入的 HTML。队列和补存入口只保存在内存中，启动新批次、禁用插件或重启 Zotero 会清除上一批记录。磁盘上的结果可在解析目录中找到。
 
-`POST /api/v4/file-urls/batch` 请求 `extra_formats: ["html"]`，上传选中 PDF，按 `data_id` 轮询对应结果，下载并完整展开结果 ZIP。优先使用其中的 HTML，若服务只返回 Markdown，则使用随插件打包的 Marked 渲染，再内嵌本次解析目录内的图片。
+## 云端 API 与文献隐私
 
-高级选项包括 OCR、公式和表格识别、文档语言、轮询间隔、最多查询次数。Token 以 Zotero 普通首选项存储；设置界面默认遮蔽，插件不打印 Token。
+默认服务为 `https://mineru.net`。插件把 PDF 文件名和解析参数发给配置的服务，再将 PDF 传到该服务返回的上传地址。API Token 保存在 Zotero 的普通首选项中，设置页默认遮蔽。网络服务使用 HTTPS，本机回环地址可用 HTTP。
 
-### 本地 CLI
+插件向 `POST /api/v4/file-urls/batch` 申请上传地址，按文件提交 OCR 选项，并按 `data_id` 查询对应的结果。设置中可以选择模型、文档语言、公式和表格识别、查询间隔与次数。云端的配额与排队时间由服务提供方决定。
 
-需自行安装 MinerU 及模型，命令路径可以填写 `mineru`、`mineru-kit` 或绝对路径。
+## 本地 CLI
 
-- MinerU 2/3：保留原有 `mineru -p PDF -o DIR -b BACKEND -l LANGUAGE` 调用方式。
-- MinerU 4：使用相同安装目录的 `mineru-kit parse PDF --tier standard --format zip -o RESULT.zip`，解析完整文档并保留图片。当前 4.x 默认语言/后端由 MinerU 管理。
-- 「额外 CLI 参数」直接传给本地 shell，只填写你信任的参数；请确保参数与安装版本相符。
-- 本地任务不会自动切换到云端或下载另一套 MinerU。
+填写 `mineru`、`mineru-kit` 或可执行文件的绝对路径。若 Zotero 找不到终端里已安装的命令，使用安装环境中的绝对路径。
 
-## 从 0.1.x 升级
+- MinerU 2/3 使用 `mineru -p PDF -o DIR -b BACKEND -l LANGUAGE`，语言为空时省略 `-l`。
+- MinerU 4 使用同一安装目录的 `mineru-kit parse PDF --tier standard --format zip -o RESULT.zip`，语言与后端由当前 MinerU 版本管理。
+- 「额外 CLI 参数」直接传给本地 shell，只填写你信任的参数，并确认选项与本机安装版本相符。
 
-插件 ID 保持 `zotero-mineru-md@example.com`，版本为 **0.2.4**。兼容范围为 `9.0` 至 `10.0.*`。
+## 附件、同步与日志
 
-旧版误写在 `extensions.zotero.extensions.zotero-mineru-md.*` 下的用户配置，会迁移到正确前缀 `extensions.zotero-mineru-md.*`，已有正确设置优先。保留旧设置便于回退。ZIP 使用独立的 `attachZip` 开关，默认关闭，旧「添加 Markdown 附件」设置不会自动开启 ZIP。不修改已有文献、PDF 或历史转换附件。
+- HTML 作为存储附件导入 Zotero，可随已配置的 Zotero Storage 或 WebDAV 同步。开启「同时附加 ZIP」还会将本批的解析包附加到文献。
+- 解析目录默认为 Zotero 数据目录下的 `mineru-md-output/<libraryID>-<attachmentKey>-<timestamp>/`，可在设置中更改。每次转换创建独立目录，保留结果和 `conversion.log`。云端返回的结果包即使未勾选附加 ZIP 也会保存在此。
+- 插件优先使用解析包中的 HTML。有 Markdown 时可用内置的 Marked 回退渲染。导出的 HTML 使用插件样式，保留原生 MathML，移除源文档中的脚本与事件属性。Markdown 中依赖脚本渲染的 LaTeX 保留源码。
+- 支持 PNG、JPEG、GIF、WebP、BMP、AVIF 文件及对应的 Base64 图片。缺失图片、外部图片 URL 和 SVG 会让该篇转换报错。
 
-## 打包与检查
+## 从旧版升级
+
+0.3.0 沿用插件 ID `zotero-mineru-md@example.com`。0.2.4 及更早版本使用占位更新地址，请手动覆盖安装一次。0.1.x 的旧前缀首选项会迁移，已有的新设置优先。ZIP 附件默认关闭，可在设置中单独开启。
+
+## 构建与发布
+
+从项目根目录运行：
 
 ```bash
-node --check bootstrap.js
-node --check prefs/prefs.js
 bash scripts/build-xpi.sh
 ```
 
-使用静态文件服务打开浏览器自检：
+需要 Bash、Info-ZIP 的 `zip` 和 Python 3。构建脚本在项目根目录写出 `zotero-mineru-md.xpi` 与 `updates.json`。更新清单中的版本、兼容范围和安装包 SHA-256 来自本次构建。
 
-```bash
-python3 -m http.server 8765 --bind 127.0.0.1
-# 打开 http://127.0.0.1:8765/scripts/self-check.html
-# PASS 表示检查通过；无真实 API 请求，无真实文献库写入。
-```
+发布者在 GitHub 创建与版本一致的标签（本版为 `v0.3.0`），将这两个文件上传到同一个正式 Release，并将它设为 Latest。插件从 `releases/latest/download/updates.json` 检查更新，从该清单指定的版本化地址下载 XPI。该渠道在首次公开 Release 发布后启用。
 
-`scripts/prefs-preview.html` 是使用模拟设置的浏览器预览，不修改 Zotero。正式 XPI 只包含运行所需文件，不包含检查脚本。
+离线检查可运行 `node scripts/check-queue.js`、`node scripts/check-transfer.js`、`node scripts/check-extraction.js`。要运行浏览器自检，可从项目根目录执行 `python3 -m http.server 8765 --bind 127.0.0.1`，打开 `http://127.0.0.1:8765/scripts/self-check.html`。这些检查使用模拟服务或本地数据。真实环境验证记录见 [VALIDATION.md](VALIDATION.md)。
 
-## 依赖与参考
+## 许可证
 
-- Marked 15.0.12（MIT）：`vendor/marked.js`、`vendor/marked-LICENSE.md`，用于 Markdown 回退渲染，随插件离线打包。
-- [Zotero 10 开发者说明](https://www.zotero.org/support/dev/zotero_10_for_developers)
-- [Zotero 插件开发](https://www.zotero.org/support/dev/client_coding/plugin_development)
-- [MinerU 云端 API](https://mineru.net/doc/docs/)
-- [MinerU CLI](https://github.com/opendatalab/MinerU/blob/master/docs/en/usage/cli_tools.md)
+MinerU Reader 按 **GPL-3.0-only**（GNU 通用公共许可证第 3 版）发布。第三方库 Marked 15.0.12 保留随附的许可与版权声明。[项目许可证](LICENSE) · [Marked 许可](vendor/marked-LICENSE.md)
 
-## 0.2.1 修复
+开发参考：[Zotero 10 插件开发说明](https://www.zotero.org/support/dev/zotero_10_for_developers) · [MinerU 云端 API](https://mineru.net/doc/docs/) · [MinerU CLI](https://github.com/opendatalab/MinerU/blob/master/docs/en/usage/cli_tools.md)
 
-恢复 Zotero 强制要求的 `applications.zotero.update_url`（沿用旧版占位地址，尚未配置实际更新服务）；修正 MenuManager 注册为 `menus` 数组格式，并检查注册返回值。打包时自动校验必填 manifest 字段，防止再次产出无法安装的包。已在独立资料库中的 Zotero 10.0.8 验证原生加载、菜单、设置页 XUL 解析及图片内嵌 HTML 存储附件。
+## 版本记录
 
-## 0.2.2：解压修复与日志
-
-修复 macOS 对尚未创建的解压目标调用 `nsIFile.normalize()` 引发的 `NS_ERROR_FILE_NOT_FOUND`。解压时逐层创建父目录并检查符号链接，保留路径穿越和大小限制。已使用真实 MinerU 结果 ZIP 在 Zotero 10.0.8 中验证解压、HTML/Markdown 图片内嵌及 HTML/ZIP 原条目附件保存。
-
-每次转换会在 `mineru-md-output/<libraryID>-<attachmentKey>-<timestamp>/conversion.log` 保存阶段记录；失败时包含错误堆栈，不写入 API Token。也可在 Zotero「工具 → 开发者 → 错误控制台」查看插件通过 `Zotero.logError` 记录的错误。
-
-解压回归检查：`node scripts/check-extraction.js`。
-
-## 0.2.3：ZIP 独立选项
-
-默认只将 HTML 附加到文献。需要 ZIP 时，在 MinerU Reader 设置中勾选「同时附加 ZIP（Markdown + 图片，默认关闭）」。新开关 `attachZip` 默认 `false`，与历史 `attachMarkdown` 设置独立。云端 API 下载的结果 ZIP 仍作为解析过程的缓存保留。
-
-## 0.2.4：云端并发队列
-
-可一次多选文献或 PDF。云端默认同时处理 3 个文件，设置中的「同时处理文件数」可调整为 1–10，其余任务显示「等待开始」，有空位后自动继续。每篇仍有独立上传任务、进度和日志；失败不会阻塞其他文件。本地 CLI 保持串行，避免同时加载多套本地模型。云端实际解析排队和账号配额由服务端决定。
+- **0.2.1** 恢复 Zotero 要求的 `update_url`，修正 MenuManager 菜单注册格式，并在打包时检查清单字段。在独立资料库的 Zotero 10.0.8 中验证了插件加载、菜单、设置页 XUL 解析和图片内嵌的 HTML 附件保存。
+- **0.2.2** 修正 macOS 在解压目标尚未创建时触发的 `NS_ERROR_FILE_NOT_FOUND`。解压时逐层创建目录、检查符号链接和大小限制，并为每篇转换写入阶段日志。已用真实 MinerU 结果包在 Zotero 10.0.8 验证解压、HTML 和 Markdown 图片内嵌、HTML 与 ZIP 附件保存。
+- **0.2.3** 将附加 ZIP 改为独立的 `attachZip` 选项。默认只附加 HTML，旧 `attachMarkdown` 设置不启用 ZIP。已用模拟调用验证两种保存方式。
+- **0.2.4** 引入云端并发队列，默认并发 3、上限 10，本地 CLI 保持串行。离线检查用 12 个任务覆盖并发限制、去重和失败后继续；真实云端吞吐量受账号配额与服务端队列影响。
+- **0.3.0** 在设置页显示队列和逐篇结果，固定每批转换设置，支持单独补存 ZIP，退出或禁用插件时停止本机任务。改进传输限制与每文件 OCR 参数，并加入面向 GitHub Releases 的安装包和更新清单。

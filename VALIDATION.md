@@ -1,6 +1,13 @@
-# 0.2.4 验证记录（2026-11-12）
+# 0.3.0 离线验证（2026-12-02）
 
-## 已通过
+- `node scripts/check-queue.js` 覆盖批处理中切换模式、主机与 Token，确认后每个任务继续使用同一配置。模拟禁用插件后不再启动下一篇，取消发生在导入前时文献库不会新增附件。
+- 同一脚本还模拟了磁盘空间不足导致的 ZIP 导入失败。连续两次点击补存后，最终只有一份 HTML 和一份 ZIP，解析只执行一次。
+- `node scripts/check-transfer.js` 覆盖每个文件的 OCR 参数、主机校验、文件上传、分块下载、超过大小限制和取消时的临时文件清理，以及包含中文的 CLI 参数。
+- `node scripts/check-extraction.js` 覆盖 ZIP 嵌套目录和不安全路径。插件 JS 已通过语法检查，设置页 XHTML 已通过 XML 解析。
+
+## 0.2.4 验证记录（2026-11-12）
+
+### 已通过
 
 - 0.2.4 并发调度：12 个任务验证默认并发 3、设置并发 1/5、上限 10、本地模式串行、重复选择去重、运行中重复点击、单篇失败后继续及全部任务完成后释放 busy。检查脚本为 `scripts/check-queue.js`。
 - 本轮通过 JS 语法、设置 XML、解压回归和 XPI 校验；未提交真实云端并发任务，服务端限流及吞吐未验证。
@@ -20,13 +27,13 @@
 - 浏览器设置页预览：远程/本地切换、自动保存、深浅色外观。
 - XPI 打包及 `unzip -t` 完整性检查。
 
-## 尚未完成
+### 当时未完成的验证
 
 - 未调用真实 MinerU 云端 API，也未运行真实本地 MinerU 解析。API 参数依据官方文档，命令与附件流程经过模拟验证。
 - 原生 Zotero 设置页的外观仍需安装后确认；浏览器预览使用同一 XHTML 内容、CSS 和设置脚本。
 - SVG 和外部 URL 图片暂不支持，遇到这些资源会报错。Markdown 回退保留 LaTeX 源码，不执行远程公式脚本。
 
-## 依据
+### 依据
 
 - https://www.zotero.org/support/dev/zotero_10_for_developers
 - 本机 Zotero 10.0.8 `omni.ja` 中的 MenuManager、PreferencePanes、Attachments、Prefs 接口。

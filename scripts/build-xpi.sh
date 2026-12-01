@@ -2,7 +2,14 @@
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$ROOT"
-zip -qr zotero-mineru-md.build.xpi manifest.json bootstrap.js prefs.js prefs locale vendor icon.svg
-python3 "$ROOT/scripts/check-manifest.py" "$ROOT/zotero-mineru-md.build.xpi"
-mv -f zotero-mineru-md.build.xpi zotero-mineru-md.xpi
-echo "$ROOT/zotero-mineru-md.xpi"
+stage=$(mktemp -d "$ROOT/.release.XXXXXXXX")
+trap 'rm -rf "$stage"' EXIT
+package=zotero-mineru-md.xpi
+zip -q -X -MM "$stage/$package" manifest.json bootstrap.js prefs.js icon.svg LICENSE \
+  prefs/prefs.xhtml prefs/prefs.js prefs/prefs.css locale/*/zotero-mineru-md.ftl \
+  vendor/marked.js vendor/marked-LICENSE.md
+python3 scripts/check-manifest.py "$stage/$package" --write-updates "$stage/updates.json"
+mv -f "$stage/$package" "$ROOT/$package"
+mv -f "$stage/updates.json" "$ROOT/updates.json"
+echo "$ROOT/$package"
+echo "$ROOT/updates.json"

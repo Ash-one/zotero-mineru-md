@@ -10,6 +10,13 @@
 .mineru-heading p { margin: 0; opacity: .68; }
 .mineru-badge { margin-left: auto; white-space: nowrap; padding: 3px 9px; border: 1px solid var(--mineru-line); border-radius: 999px; font-size: 11px; }
 .mineru-card { border: 1px solid var(--mineru-line); border-radius: 12px; padding: 22px; margin-bottom: 16px; background: color-mix(in srgb, Canvas 96%, currentColor 4%); }
+#mineru-queue-summary { margin: 0; }
+#mineru-queue-list { list-style: none; max-height: 22rem; overflow: auto; margin: 0; padding: 0; }
+#mineru-queue-list li { border-top: 1px solid var(--mineru-line); margin-top: 8px; padding-top: 8px; overflow-wrap: anywhere; }
+.mineru-job-heading { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; }
+.mineru-job-heading span { flex-shrink: 0; font-size: 12px; }
+.mineru-job-detail { white-space: pre-wrap; }
+#mineru-queue-list button { margin-top: 4px; font: inherit; cursor: pointer; }
 .mineru-result { border-color: color-mix(in srgb, var(--mineru-accent) 32%, transparent); background: color-mix(in srgb, var(--mineru-accent) 6%, Canvas); }
 .mineru-eyebrow { color: var(--mineru-accent); font-size: 11px; font-weight: 650; margin-bottom: 8px; }
 .mineru-result h2 { font-size: 18px; margin-bottom: 8px; }

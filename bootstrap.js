@@ -1,10 +1,22 @@
+// SPDX-License-Identifier: GPL-3.0-only
 var MinerUMarkdown = {
   id: "zotero-mineru-md@example.com",
   rootURI: "",
   registeredMenuIDs: [],
+  jobs: [],
+  retryControllers: new Set(),
+
+  get busy() {
+    return !!this.running || this.retryControllers.size > 0;
+  },
 
   async startup({ rootURI }) {
     this.rootURI = rootURI;
+    this.stopped = false;
+    Zotero.MinerUReaderQueue = {
+      getSnapshot: () => this.getQueueSnapshot(),
+      retryZip: id => this.retryZip(id)
+    };
     this.migratePreferences();
     let scope = { module: { exports: {} }, exports: {} };
     Services.scriptloader.loadSubScript(rootURI + "vendor/marked.js", scope);
@@ -25,8 +37,36 @@ var MinerUMarkdown = {
     this.registerMenus();
   },
 
-  shutdown() {
-    this.unregisterMenus();
+  shutdown(removeMenus = true) {
+    this.stopped = true;
+    this.running?.abort();
+    for (let controller of this.retryControllers) controller.abort();
+    this.running = null;
+    this.jobs = [];
+    this.queueMode = null;
+    delete Zotero.MinerUReaderQueue;
+    this.notifyQueue();
+    if (removeMenus) this.unregisterMenus();
+  },
+
+  getQueueSnapshot() {
+    return {
+      mode: this.queueMode || null,
+      jobs: this.jobs.map(({id, title, state, detail, zip}) => ({
+        id, title, state, detail, retryable: !!zip && state === "partial" && !this.running
+      }))
+    };
+  },
+
+  notifyQueue() {
+    Services.obs.notifyObservers(null, "zotero-mineru-md-queue-changed");
+  },
+
+  setJobState(job, state, detail) {
+    if (job.state === state && job.detail === detail) return;
+    job.state = state;
+    job.detail = detail;
+    this.notifyQueue();
   },
 
   onMainWindowLoad({ window }) {
@@ -145,69 +185,118 @@ var MinerUMarkdown = {
     }
   },
 
+  readBatchConfig() {
+    let pref = name => Zotero.Prefs.get("extensions.zotero-mineru-md." + name, true);
+    let mode = pref("mode") || "remote";
+    let common = { mode, attachZip: !!pref("attachZip"), outputDir: pref("outputDir"), lang: pref("lang") };
+    if (mode === "local") {
+      return Object.freeze({ ...common, concurrency: 1, command: pref("command") || "mineru",
+        backend: pref("backend") || "hybrid-auto-engine", extraArgs: pref("extraArgs") || "" });
+    }
+    if (mode !== "remote") throw new Error("请重新选择本地或云端运行方式。");
+    return Object.freeze({ ...common,
+      baseURL: this.normalizeAPIBaseURL(pref("apiBaseURL")), token: (pref("apiToken") || "").trim(),
+      concurrency: Math.max(1, Math.min(10, Math.trunc(Number(pref("concurrency"))) || 3)),
+      modelVersion: pref("modelVersion") || "vlm", isOCR: !!pref("isOCR"),
+      enableFormula: !!pref("enableFormula"), enableTable: !!pref("enableTable"),
+      pollIntervalSeconds: Number(pref("pollIntervalSeconds")) || 5, maxPolls: Number(pref("maxPolls")) || 120
+    });
+  },
+
   async convertSelected(win) {
-    if (this.busy) return;
-    this.busy = true;
+    if (this.stopped || this.busy) return;
+    let controller = new win.AbortController();
+    this.running = controller;
+    let { signal } = controller;
     let progress;
     try {
       let jobs = new Map();
       for (let item of win.ZoteroPane.getSelectedItems()) {
         let attachment = await this.getPDFAttachment(item);
+        signal.throwIfAborted();
         if (attachment) jobs.set(attachment.id, { item, attachment });
       }
       if (!jobs.size) {
         this.alert(win, "MinerU Reader", "请选择带有本地 PDF 的文献条目或 PDF 附件。");
         return;
       }
-      if ((Zotero.Prefs.get("extensions.zotero-mineru-md.mode", true) || "remote") === "remote" &&
-          !Services.prompt.confirm(win, "上传 PDF 到 MinerU",
-            `将向配置的 MinerU 服务上传 ${jobs.size} 个 PDF 进行解析，生成的 HTML 将保存到原文献条目下。是否继续？`)) return;
+      let config = this.readBatchConfig();
+      let { mode, concurrency } = config;
+      if (mode === "remote") {
+        if (!config.token) throw new Error("请先在 MinerU Reader 设置中填写 API Token。");
+        if (!Services.prompt.confirm(win, "上传 PDF 到 MinerU",
+          `本批将使用已配置的 API Token 连接 ${config.baseURL}，并上传 ${jobs.size} 个 PDF 供该服务解析。是否继续？`)) return;
+      }
+      signal.throwIfAborted();
 
       progress = new Zotero.ProgressWindow({ window: win, closeOnClick: false });
       progress.changeHeadline("MinerU · 生成阅读版 HTML");
       progress.show();
       let completed = 0;
       let failures = [];
-      let queue = [...jobs.values()].map(job => ({
-        ...job,
-        row: new progress.ItemProgress("attachment", `${job.attachment.getField("title")} · 等待开始`)
-      }));
-      let remote = (Zotero.Prefs.get("extensions.zotero-mineru-md.mode", true) || "remote") === "remote";
-      let configured = Math.trunc(Number(Zotero.Prefs.get("extensions.zotero-mineru-md.concurrency", true))) || 3;
-      let concurrency = remote ? Math.max(1, Math.min(10, configured)) : 1;
-      let runJob = async ({ item, attachment, row }) => {
-        let update = text => row.setText(`${attachment.getField("title")} · ${text}`);
+      let partial = 0;
+      let queue = [...jobs.values()].map(job => {
+        let { attachment } = job;
+        let parentTitle = attachment.parentItemID && Zotero.Items.get(attachment.parentItemID)?.getField("title");
+        let title = [parentTitle, attachment.attachmentFilename].filter(Boolean).join(" · ") || attachment.getField("title");
+        return { ...job, row: new progress.ItemProgress("attachment", `${title} · 等待开始`),
+          status: { id: attachment.id, title, state: "waiting", detail: "等待开始" } };
+      });
+      this.queueMode = mode;
+      this.jobs = queue.map(job => job.status);
+      this.notifyQueue();
+      let runJob = async ({ item, attachment, row, status }) => {
+        let update = (text, state = "running") => {
+          this.setJobState(status, state, text);
+          if (!win.closed) row.setText(`${status.title} · ${text}`);
+        };
         try {
+          signal.throwIfAborted();
           let library = Zotero.Libraries.get(attachment.libraryID);
           if (!library.editable || !library.filesEditable) throw new Error("当前文献库没有添加附件的权限。");
-          await this.convertAttachment(win, item, attachment, update);
-          completed++;
-          row.setProgress(100);
-          update("已保存");
+          let pendingZip = await this.convertAttachment(win, item, attachment, update, config, signal);
+          signal.throwIfAborted();
+          if (pendingZip) {
+            status.zip = pendingZip.zip;
+            partial++;
+            update(`HTML 已保存，ZIP 未保存：${pendingZip.error}`, "partial");
+          }
+          else {
+            completed++;
+            update("已保存", "saved");
+          }
+          if (!win.closed) row.setProgress(100);
         }
         catch (err) {
+          if (signal.aborted) return;
           Zotero.logError(err);
-          row.setError();
-          update("失败");
-          failures.push(`${attachment.getField("title")}：${err.message || err}`);
+          if (!win.closed) row.setError();
+          update(err.message || String(err), "failed");
+          failures.push(`${status.title}：${err.message || err}`);
         }
-        progress.changeHeadline(`MinerU · 已结束 ${completed + failures.length}/${jobs.size} · 并行 ${concurrency}`);
+        if (!win.closed) progress.changeHeadline(`MinerU · 已结束 ${completed + partial + failures.length}/${jobs.size} · 并行 ${concurrency}`);
       };
       let worker = async () => {
-        while (queue.length) await runJob(queue.shift());
+        while (!signal.aborted && queue.length) await runJob(queue.shift());
       };
       await Promise.all(Array.from({ length: Math.min(concurrency, queue.length) }, worker));
-      progress.changeHeadline(`MinerU · 完成 ${completed}/${jobs.size}`);
-      progress.startCloseTimer(failures.length ? 15000 : 6000);
+      if (signal.aborted || win.closed) return;
+      progress.changeHeadline(`MinerU · 完成 ${completed}/${jobs.size}` + (partial ? ` · ${partial} 篇可在设置页补存 ZIP` : ""));
+      progress.startCloseTimer(failures.length || partial ? 15000 : 6000);
       if (failures.length) this.alert(win, "MinerU Reader", `已完成 ${completed} 个，失败 ${failures.length} 个。\n\n${failures.join("\n\n")}`);
     }
     catch (err) {
+      if (signal.aborted) return;
       Zotero.logError(err);
       progress?.startCloseTimer(6000);
       this.alert(win, "MinerU Reader", `转换失败：${err.message || err}`);
     }
     finally {
-      this.busy = false;
+      if (this.running === controller) {
+        this.running = null;
+        this.notifyQueue();
+      }
+      if (signal.aborted && !win.closed) progress?.close();
     }
   },
 
@@ -237,24 +326,26 @@ var MinerUMarkdown = {
     return null;
   },
 
-  async convertAttachment(win, selectedItem, attachment, update = () => {}) {
+  async convertAttachment(win, selectedItem, attachment, update, config, signal) {
     let pdfPath = await attachment.getFilePathAsync();
+    signal.throwIfAborted();
     if (!pdfPath) throw new Error(`找不到 PDF 文件：${attachment.getField("title")}`);
-    let outputRoot = PathUtils.join(await this.getOutputRoot(pdfPath),
+    let outputRoot = PathUtils.join(config.outputDir || PathUtils.join(Zotero.DataDirectory.dir, "mineru-md-output"),
       `${attachment.libraryID}-${attachment.key}-${Date.now()}`);
     await IOUtils.makeDirectory(outputRoot, { createAncestors: true });
     let events = [];
     let report = update;
     update = text => {
+      signal.throwIfAborted();
       events.push(`${new Date().toISOString()} ${text}`);
       report(text);
     };
     try {
-      let mode = Zotero.Prefs.get("extensions.zotero-mineru-md.mode", true) || "remote";
+      let { mode } = config;
       update(mode === "remote" ? "上传并解析" : "本地解析");
       let result = mode === "remote"
-        ? await this.convertWithRemoteAPI(pdfPath, outputRoot, attachment, update)
-        : await this.convertWithLocalCLI(pdfPath, outputRoot);
+        ? await this.convertWithRemoteAPI(pdfPath, outputRoot, attachment, update, config, signal)
+        : await this.convertWithLocalCLI(pdfPath, outputRoot, config, signal);
       update("内嵌图片");
       let parentID = attachment.parentItemID || (selectedItem.isRegularItem() ? selectedItem.id : null);
       let title = parentID ? Zotero.Items.get(parentID).getField("title") : attachment.getField("title");
@@ -264,15 +355,21 @@ var MinerUMarkdown = {
         file: htmlPath, libraryID: attachment.libraryID, parentItemID: parentID,
         contentType: "text/html", charset: "utf-8", title: `${title} · MinerU HTML`
       });
-      if (result.markdownPath && Zotero.Prefs.get("extensions.zotero-mineru-md.attachZip", true)) {
-        let zipPath = result.zipPath || `${outputRoot}-markdown.zip`;
-        if (!result.zipPath && !(await Zotero.File.zipDirectory(result.root, zipPath))) {
-          throw new Error("无法打包 Markdown 和图片目录。");
+      if (config.attachZip && (result.zipPath || result.markdownPath)) {
+        let zip = { path: result.zipPath || `${outputRoot}-markdown.zip`,
+          packFrom: result.zipPath ? null : result.root, libraryID: attachment.libraryID,
+          parentID, title: `${title} · MinerU Markdown + 图片` };
+        try {
+          update("HTML 已保存，正在保存 ZIP");
+          await this.saveZip(zip, signal);
         }
-        await Zotero.Attachments.importFromFile({
-          file: zipPath, libraryID: attachment.libraryID, parentItemID: parentID,
-          contentType: "application/zip", title: `${title} · MinerU Markdown + 图片`
-        });
+        catch (err) {
+          signal.throwIfAborted();
+          let error = err.message || String(err);
+          events.push(`${new Date().toISOString()} HTML 已保存，ZIP 未保存：${error}`);
+          Zotero.logError(err);
+          return { zip, error };
+        }
       }
     }
     catch (err) {
@@ -284,6 +381,84 @@ var MinerUMarkdown = {
         await IOUtils.writeUTF8(PathUtils.join(outputRoot, "conversion.log"), events.join("\n") + "\n");
       }
       catch (err) { Zotero.logError(err); }
+    }
+  },
+
+  async saveZip(zip, signal) {
+    signal.throwIfAborted();
+    if (zip.packFrom) {
+      await this.packLocalZip(zip.packFrom, zip.path, signal);
+      zip.packFrom = null;
+    }
+    signal.throwIfAborted();
+    await Zotero.Attachments.importFromFile({
+      file: zip.path, libraryID: zip.libraryID, parentItemID: zip.parentID,
+      contentType: "application/zip", title: zip.title
+    });
+  },
+
+  async packLocalZip(root, zipPath, signal) {
+    let writer = Cc["@mozilla.org/zipwriter;1"].createInstance(Ci.nsIZipWriter);
+    let tempPath = await IOUtils.createUniqueFile(PathUtils.parent(zipPath), "mineru-pack.tmp", 0o600);
+    try {
+      writer.open(Zotero.File.pathToFile(tempPath), 0x04 | 0x20); // read-write, truncate
+      try {
+        let directories = [{ path: root, prefix: "" }];
+        let hasFiles = false;
+        while (directories.length) {
+          signal.throwIfAborted();
+          let { path, prefix } = directories.pop();
+          for (let child of await IOUtils.getChildren(path)) {
+            let file = Zotero.File.pathToFile(child);
+            if (file.leafName.startsWith(".") || file.isSymlink() || file.isHidden()) continue;
+            let entry = prefix + file.leafName;
+            if (file.isDirectory()) directories.push({ path: child, prefix: entry + "/" });
+            else if (file.isFile()) {
+              writer.addEntryFile(entry, Ci.nsIZipWriter.COMPRESSION_DEFAULT, file, true);
+              hasFiles = true;
+            }
+          }
+        }
+        signal.throwIfAborted();
+        if (!hasFiles) throw new Error("没有可打包的 Markdown 或图片文件。");
+        await new Promise((resolve, reject) => writer.processQueue({
+          onStartRequest() {},
+          onStopRequest(_request, status) {
+            if (Components.isSuccessCode(status)) resolve();
+            else reject(new Error("写入 ZIP 失败，请检查磁盘空间和目录权限。"));
+          }
+        }, null));
+      }
+      finally { writer.close(); }
+      signal.throwIfAborted();
+      await IOUtils.move(tempPath, zipPath, { noOverwrite: true });
+    }
+    catch (err) {
+      await IOUtils.remove(tempPath, { ignoreAbsent: true });
+      throw err;
+    }
+  },
+
+  async retryZip(id) {
+    let job = this.jobs.find(job => job.id === id);
+    if (this.stopped || this.running || job?.state !== "partial" || !job.zip) return;
+    let win = Zotero.getMainWindow();
+    let controller = new win.AbortController();
+    this.retryControllers.add(controller);
+    this.setJobState(job, "running", "正在补存 ZIP");
+    try {
+      await this.saveZip(job.zip, controller.signal);
+      if (controller.signal.aborted) return;
+      delete job.zip;
+      this.setJobState(job, "saved", "HTML 和 ZIP 已保存");
+    }
+    catch (err) {
+      if (controller.signal.aborted) return;
+      Zotero.logError(err);
+      this.setJobState(job, "partial", `HTML 已保存，ZIP 未保存：${err.message || err}`);
+    }
+    finally {
+      this.retryControllers.delete(controller);
     }
   },
 
@@ -375,14 +550,15 @@ var MinerUMarkdown = {
     return htmlPath;
   },
 
-  async convertWithLocalCLI(pdfPath, outputRoot) {
-    let command = Zotero.Prefs.get("extensions.zotero-mineru-md.command", true) || "mineru";
+  async convertWithLocalCLI(pdfPath, outputRoot, config, signal) {
+    let { command } = config;
     let versionPath = PathUtils.join(outputRoot, "mineru-version.txt");
     try {
-      await this.runShell(`${this.shellQuote(command)} --version > ${this.shellQuote(versionPath)} 2>&1`);
+      await this.runShell(`${this.shellQuote(command)} --version > ${this.shellQuote(versionPath)} 2>&1`, signal);
     }
     catch (_) {
-      await this.runShell(`${this.shellQuote(command)} version --json > ${this.shellQuote(versionPath)} 2>&1`);
+      signal?.throwIfAborted();
+      await this.runShell(`${this.shellQuote(command)} version --json > ${this.shellQuote(versionPath)} 2>&1`, signal);
     }
     let version = await IOUtils.readUTF8(versionPath);
     let major = Number(version.match(/(?:version["' :]+|mineru[^\d]*)(\d+)\./i)?.[1]);
@@ -391,13 +567,14 @@ var MinerUMarkdown = {
     if (major === 4) {
       let kit = command.replace(/mineru(?:\.exe)?$/i, match => match.replace(/mineru/i, "mineru-kit"));
       let zip = PathUtils.join(outputRoot, "result.zip");
-      let extra = Zotero.Prefs.get("extensions.zotero-mineru-md.extraArgs", true) || "";
-      await this.runShell(`${this.shellQuote(kit)} parse ${this.shellQuote(pdfPath)} --tier standard --format zip -o ${this.shellQuote(zip)} ${extra}`);
+      await this.runShell(`${this.shellQuote(kit)} parse ${this.shellQuote(pdfPath)} --tier standard --format zip -o ${this.shellQuote(zip)} ${config.extraArgs}`, signal);
+      signal?.throwIfAborted();
       return this.extractResultZip(zip, outputRoot, this.pathBaseName(pdfPath));
     }
     let before = Date.now() - 2000;
-    let args = this.buildMinerUArgs(pdfPath, outputRoot);
-    await this.runShell(args);
+    let args = this.buildMinerUArgs(pdfPath, outputRoot, config);
+    await this.runShell(args, signal);
+    signal?.throwIfAborted();
 
     let markdownPath = await this.findNewestMarkdown(outputRoot, before);
     if (!markdownPath) {
@@ -407,72 +584,75 @@ var MinerUMarkdown = {
     return { markdownPath, htmlPath: null, root: outputRoot };
   },
 
-  async convertWithRemoteAPI(pdfPath, outputRoot, attachment, update) {
-    let token = (Zotero.Prefs.get("extensions.zotero-mineru-md.apiToken", true) || "").trim();
-    Zotero.debug(`MinerU Markdown: remote API token configured=${!!token}`);
-    if (!token) {
+  async convertWithRemoteAPI(pdfPath, outputRoot, attachment, update, config, signal) {
+    if (!config.token) {
       throw new Error("请先在 MinerU Reader 设置中填写 API Token。");
     }
 
     let fileName = this.pathBaseName(pdfPath) || "zotero.pdf";
     let dataID = `zotero-${attachment.key || attachment.id}-${Date.now()}`;
-    let batch = await this.createUploadBatch(fileName, dataID, token);
+    let batch = await this.createUploadBatch(fileName, dataID, config, signal);
     let uploadURL = batch.file_urls?.[0];
     if (!uploadURL || !batch.batch_id) {
       throw new Error("MinerU 未返回有效的 batch_id 或上传 URL。");
     }
 
-    await this.uploadFile(uploadURL, pdfPath);
-    let result = await this.pollBatchResult(batch.batch_id, dataID, token, update);
+    await this.uploadFile(uploadURL, pdfPath, signal);
+    let result = await this.pollBatchResult(batch.batch_id, dataID, config, update, signal);
     if (!result.full_zip_url) {
       throw new Error("MinerU 任务已完成，但未返回 full_zip_url。");
     }
 
     update("下载解析结果");
-    let zipPath = await this.downloadResultZip(result.full_zip_url, outputRoot, fileName);
+    let zipPath = await this.downloadResultZip(result.full_zip_url, outputRoot, fileName, signal);
+    signal?.throwIfAborted();
     return this.extractResultZip(zipPath, outputRoot, fileName);
   },
 
-  async createUploadBatch(fileName, dataID, token) {
+  async createUploadBatch(fileName, dataID, config, signal) {
     let body = {
       files: [{
         name: fileName,
-        data_id: dataID
+        data_id: dataID,
+        is_ocr: config.isOCR
       }],
       extra_formats: ["html"],
-      model_version: Zotero.Prefs.get("extensions.zotero-mineru-md.modelVersion", true) || "vlm",
-      is_ocr: !!Zotero.Prefs.get("extensions.zotero-mineru-md.isOCR", true),
-      language: Zotero.Prefs.get("extensions.zotero-mineru-md.lang", true) || "ch",
-      enable_formula: !!Zotero.Prefs.get("extensions.zotero-mineru-md.enableFormula", true),
-      enable_table: !!Zotero.Prefs.get("extensions.zotero-mineru-md.enableTable", true)
+      model_version: config.modelVersion,
+      language: config.lang || "ch",
+      enable_formula: config.enableFormula,
+      enable_table: config.enableTable
     };
     return this.requestJSON("/api/v4/file-urls/batch", {
       method: "POST",
-      token,
+      config,
+      signal,
       body
     }).then(response => response.data);
   },
 
-  async uploadFile(uploadURL, pdfPath) {
-    let data = await IOUtils.read(pdfPath);
-    let response = await fetch(uploadURL, {
-      signal: Zotero.getMainWindow().AbortSignal.timeout(300000), credentials: "omit",
+  async uploadFile(uploadURL, pdfPath, signal) {
+    let url = this.serviceURL(uploadURL);
+    signal?.throwIfAborted();
+    let file = await Zotero.getMainWindow().File.createFromFileName(pdfPath);
+    let response = await fetch(url.href, {
+      signal: this.requestSignal(signal, 300000), credentials: "omit", redirect: "error",
       method: "PUT",
-      body: data
+      // A file-backed slice streams the PDF without adding a MIME type to the signed PUT.
+      body: file.slice(0, file.size, "")
     });
     if (!response.ok) {
       throw new Error(`上传 PDF 到 MinerU 失败：HTTP ${response.status}`);
     }
   },
 
-  async pollBatchResult(batchID, dataID, token, update = () => {}) {
-    let intervalSeconds = Number(Zotero.Prefs.get("extensions.zotero-mineru-md.pollIntervalSeconds", true)) || 5;
-    let maxPolls = Number(Zotero.Prefs.get("extensions.zotero-mineru-md.maxPolls", true)) || 120;
+  async pollBatchResult(batchID, dataID, config, update = () => {}, signal) {
+    let { pollIntervalSeconds, maxPolls } = config;
 
     for (let i = 0; i < maxPolls; i++) {
       let response = await this.requestJSON(`/api/v4/extract-results/batch/${encodeURIComponent(batchID)}`, {
         method: "GET",
-        token
+        config,
+        signal
       });
 
       let results = response.data?.extract_result || [];
@@ -488,23 +668,64 @@ var MinerUMarkdown = {
         }
       }
 
-      await Zotero.Promise.delay(intervalSeconds * 1000);
+      if (i + 1 < maxPolls) {
+        await new Promise((resolve, reject) => {
+          signal?.throwIfAborted();
+          let timer = setTimeout(() => {
+            signal?.removeEventListener("abort", stop);
+            resolve();
+          }, pollIntervalSeconds * 1000);
+          function stop() {
+            clearTimeout(timer);
+            reject(signal.reason);
+          }
+          signal?.addEventListener("abort", stop, { once: true });
+        });
+      }
     }
 
     throw new Error(`MinerU 解析超时：batch_id=${batchID}`);
   },
 
-  async downloadResultZip(zipURL, outputRoot, fileName) {
-    let response = await fetch(zipURL, { signal: Zotero.getMainWindow().AbortSignal.timeout(300000), credentials: "omit" });
+  async downloadResultZip(zipURL, outputRoot, fileName, signal) {
+    let deadline = this.requestSignal(signal, 300000);
+    let response = await fetch(this.serviceURL(zipURL).href, {
+      signal: deadline, credentials: "omit", redirect: "error"
+    });
     if (!response.ok) {
       throw new Error(`下载 MinerU 结果 zip 失败：HTTP ${response.status}`);
     }
 
-    let bytes = new Uint8Array(await response.arrayBuffer());
-    let baseName = this.safeBaseName(fileName);
-    let zipPath = PathUtils.join(outputRoot, `${baseName}.mineru.zip`);
-    await IOUtils.write(zipPath, bytes, { tmpPath: `${zipPath}.tmp` });
-    return zipPath;
+    if (!response.body) throw new Error("MinerU 返回了空 ZIP。");
+    const maxBytes = 1024 * 1024 * 1024;
+    let zipPath = PathUtils.join(outputRoot, `${this.safeBaseName(fileName)}.mineru.zip`);
+    let reader = response.body.getReader();
+    let tempPath;
+    try {
+      if (Number(response.headers.get("Content-Length")) > maxBytes) throw new Error("下载的 ZIP 超过 1 GiB。");
+      tempPath = await IOUtils.createUniqueFile(outputRoot, "mineru-download.tmp", 0o600);
+      let size = 0;
+      while (true) {
+        deadline.throwIfAborted();
+        let { done, value } = await reader.read();
+        if (done) break;
+        size += value.byteLength;
+        if (size > maxBytes) throw new Error("下载的 ZIP 超过 1 GiB。");
+        await IOUtils.write(tempPath, value, { mode: "append" });
+      }
+      deadline.throwIfAborted();
+      if (!size) throw new Error("MinerU 返回了空 ZIP。");
+      await IOUtils.move(tempPath, zipPath, { noOverwrite: true });
+      return zipPath;
+    }
+    catch (err) {
+      await reader.cancel().catch(() => {});
+      if (tempPath) await IOUtils.remove(tempPath);
+      throw err;
+    }
+    finally {
+      reader.releaseLock();
+    }
   },
 
   extractResultZip(zipPath, outputRoot, fileName) {
@@ -586,15 +807,20 @@ var MinerUMarkdown = {
     return null;
   },
 
-  async requestJSON(path, { method, token, body }) {
-    let baseURL = this.normalizeAPIBaseURL(Zotero.Prefs.get("extensions.zotero-mineru-md.apiBaseURL", true));
-    let url = `${baseURL}${path}`;
+  requestSignal(signal, timeout) {
+    let signals = Zotero.getMainWindow().AbortSignal;
+    let deadline = signals.timeout(timeout);
+    return signal ? signals.any([signal, deadline]) : deadline;
+  },
+
+  async requestJSON(path, { method, config, body, signal }) {
+    let url = `${config.baseURL}${path}`;
     Zotero.debug(`MinerU Markdown: ${method} ${url}`);
     let response = await fetch(url, {
-      signal: Zotero.getMainWindow().AbortSignal.timeout(120000), credentials: "omit",
+      signal: this.requestSignal(signal, 120000), credentials: "omit", redirect: "error",
       method,
       headers: {
-        "Authorization": `Bearer ${token}`,
+        "Authorization": `Bearer ${config.token}`,
         "Content-Type": "application/json",
         "Accept": "*/*"
       },
@@ -618,24 +844,29 @@ var MinerUMarkdown = {
   },
 
   normalizeAPIBaseURL(value) {
-    let baseURL = String(value || "").trim() || "https://mineru.net";
-    baseURL = baseURL.replace(/\/+$/, "");
-
-    if (/^https?:\/\/mineru\.net(\/|$)/.test(baseURL)) {
-      return "https://mineru.net";
-    }
-    if (baseURL === "mineru.net") {
-      return "https://mineru.net";
-    }
-    return baseURL;
+    let base = String(value || "").trim();
+    let url = this.serviceURL(!base || base === "mineru.net" ? "https://mineru.net" : base, true);
+    return url.href.replace(/\/+$/, "");
   },
 
-  buildMinerUArgs(pdfPath, outputRoot) {
-    let command = Zotero.Prefs.get("extensions.zotero-mineru-md.command", true) || "mineru";
-    let backend = Zotero.Prefs.get("extensions.zotero-mineru-md.backend", true) || "hybrid-auto-engine";
-    let lang = Zotero.Prefs.get("extensions.zotero-mineru-md.lang", true) || "";
-    let extraArgs = Zotero.Prefs.get("extensions.zotero-mineru-md.extraArgs", true) || "";
+  serviceURL(value, apiBase = false) {
+    let url;
+    try { url = new URL(value); }
+    catch (_) { throw new Error("MinerU 服务 URL 无效。"); }
+    if (url.username || url.password || url.href.includes("#") || (apiBase && url.href.includes("?"))) {
+      throw new Error("MinerU 服务 URL 包含不允许的凭据、查询参数或片段。");
+    }
+    if (apiBase && ["http:", "https:"].includes(url.protocol) && url.host === "mineru.net") {
+      return new URL("https://mineru.net");
+    }
+    let loopback = url.hostname === "localhost" || url.hostname === "[::1]" || /^127(?:\.\d+){3}$/.test(url.hostname);
+    if (url.protocol !== "https:" && !(url.protocol === "http:" && loopback)) {
+      throw new Error("MinerU 服务必须使用 HTTPS，仅本机服务可用 HTTP。");
+    }
+    return url;
+  },
 
+  buildMinerUArgs(pdfPath, outputRoot, { command, backend, lang, extraArgs }) {
     let parts = [
       this.shellQuote(command),
       "-p", this.shellQuote(pdfPath),
@@ -651,19 +882,27 @@ var MinerUMarkdown = {
     return parts.join(" ");
   },
 
-  runShell(commandLine) {
+  runShell(commandLine, signal) {
     return new Promise((resolve, reject) => {
+      signal?.throwIfAborted();
       let shell = Cc["@mozilla.org/file/local;1"].createInstance(Ci.nsIFile);
       shell.initWithPath(Zotero.isWin ? "C:\\Windows\\System32\\cmd.exe" : (Zotero.isMac ? "/bin/zsh" : "/bin/sh"));
 
       let args = Zotero.isWin ? ["/d", "/s", "/c", commandLine] : ["-lc", commandLine];
       let process = Cc["@mozilla.org/process/util;1"].createInstance(Ci.nsIProcess);
       process.init(shell);
-      process.runAsync(args, args.length, {
+      function stop() {
+        try { if (process.isRunning) process.kill(); }
+        catch (err) { Zotero.logError(err); }
+        reject(signal.reason);
+      }
+      process.runwAsync(args, args.length, {
         observe(subject, topic) {
           if (topic !== "process-finished" && topic !== "process-failed") {
             return;
           }
+          signal?.removeEventListener("abort", stop);
+          if (signal?.aborted) { reject(signal.reason); return; }
           let exitValue = subject.QueryInterface(Ci.nsIProcess).exitValue;
           if (topic === "process-finished" && exitValue === 0) {
             resolve();
@@ -673,16 +912,8 @@ var MinerUMarkdown = {
           }
         }
       });
+      signal?.addEventListener("abort", stop, { once: true });
     });
-  },
-
-  async getOutputRoot(pdfPath) {
-    let configured = Zotero.Prefs.get("extensions.zotero-mineru-md.outputDir", true);
-    if (configured) {
-      return configured;
-    }
-
-    return PathUtils.join(Zotero.DataDirectory.dir, "mineru-md-output");
   },
 
   async findNewestMarkdown(root, since) {
@@ -742,9 +973,7 @@ function startup(data, reason) {
 }
 
 function shutdown(data, reason) {
-  if (reason !== APP_SHUTDOWN) {
-    MinerUMarkdown.shutdown(data, reason);
-  }
+  MinerUMarkdown.shutdown(reason !== APP_SHUTDOWN);
 }
 
 function install() {}
