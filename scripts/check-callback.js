@@ -16,6 +16,8 @@ const scope = {
   },
   Zotero: {
     Server: { Endpoints: {} },
+    Libraries: { get: () => ({ editable: true, filesEditable: true }) },
+    File: { pathToFile: () => ({ isFile: () => true, isReadable: () => true }) },
     Prefs: {
       get: key => prefs.get(key.slice(prefix.length)),
       registerObserver: (key, handler, global) => {
@@ -63,7 +65,7 @@ async function check() {
   prefs.set("callbackSeed", "");
   prefs.set("apiToken", "test-token");
   plugin.getPDFAttachment = async item => item;
-  await plugin.convertSelected({ AbortController, ZoteroPane: { getSelectedItems: () => [{id: 1}] } });
+  await plugin.convertSelected({ AbortController, ZoteroPane: { getSelectedItems: () => [{id: 1, libraryID: 1, getFilePathAsync: async () => '/paper.pdf'}] } });
   assert(notice.includes(get("callbackURL")));
   assert.equal(Object.keys(scope.Zotero.Server.Endpoints).length, 0, "cancelled consent leaves no endpoint");
 

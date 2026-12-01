@@ -4,13 +4,13 @@ const path = require('node:path');
 const vm = require('node:vm');
 async function checkQueue(mode, configured, expected, { failure = false, cancel = false, approve = true } = {}) {
   const rows = [], calls = [], alerts = [], confirmations = [];
-  const items = Array.from({length:12}, (_, i) => ({id:i+1,libraryID:1,getField:()=>`PDF ${i+1}`}));
+  const items = Array.from({length:12}, (_, i) => ({id:i+1,libraryID:1,getFilePathAsync:async()=>`/docs/${i+1}.pdf`,getField:()=>`PDF ${i+1}`}));
   const prefs = new Map([['extensions.zotero-mineru-md.mode',mode],['extensions.zotero-mineru-md.concurrency',configured]]);
   prefs.set('extensions.zotero-mineru-md.apiToken','original-token');
   let active = 0, peak = 0, headline;
   const scope = {
     URL, Services:{obs:{notifyObservers(){}},prompt:{confirm:(_,__,message)=>{confirmations.push(message);return approve;}}},
-    Zotero:{Prefs:{get:k=>prefs.get(k)},Libraries:{get:()=>({editable:true,filesEditable:true})},logError(){},
+    Zotero:{File:{pathToFile:()=>({isFile:()=>true,isReadable:()=>true})},Prefs:{get:k=>prefs.get(k)},Libraries:{get:()=>({editable:true,filesEditable:true})},logError(){},
       ProgressWindow:function() {
         this.changeHeadline=text=>headline=text;
         this.show=this.close=this.startCloseTimer=()=>{};
@@ -20,6 +20,15 @@ async function checkQueue(mode, configured, expected, { failure = false, cancel 
   vm.runInNewContext(fs.readFileSync(path.join(__dirname,'../bootstrap.js'),'utf8'),scope);
   const plugin=scope.MinerUMarkdown;
   plugin.getPDFAttachment=async item=>item;
+  plugin.createOutputDirectory=async()=>'/tmp/job';
+  plugin.writeConversionLog=async()=>{};
+  plugin.uploadFile=async()=>{};
+  let files;
+  plugin.createUploadBatch=async descriptors=>{
+    files=descriptors;
+    return {batch_id:'batch',file_urls:descriptors.map(x=>'https://upload.test/'+x.data_id)};
+  };
+  plugin.requestJSON=async()=>({data:{extract_result:files.map(x=>({data_id:x.data_id,state:'done',full_zip_url:'https://download.test/a'}))}});
   plugin.alert=(_,title,text)=>alerts.push(text);
   plugin.convertAttachment=async (_,item,attachment,update,config,signal)=>{
     assert.equal(rows.length,12,'all jobs visible before first starts');

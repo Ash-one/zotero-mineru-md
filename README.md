@@ -23,7 +23,7 @@ MinerU Reader 为 Zotero 9–10 中的 PDF 生成可离线阅读的 HTML。插�
 
 默认服务为 `https://mineru.net`。插件把 PDF 文件名和解析参数发给配置的服务，再将 PDF 传到该服务返回的上传地址。API Token 保存在 Zotero 的普通首选项中，设置页默认遮蔽。网络服务使用 HTTPS，本机回环地址可用 HTTP。
 
-插件向 `POST /api/v4/file-urls/batch` 申请上传地址，按文件提交 OCR 选项，并按 `data_id` 查询对应的结果。设置中可以选择模型、文档语言、公式和表格识别、查询间隔与次数。云端的配额与排队时间由服务提供方决定。
+插件按 [MinerU 接口文档](https://mineru.net/apiManage/docs) 每组最多为 50 篇 PDF 申请上传地址。例如，200 篇自动分成 4 组。插件跳过不可读或无附件写入权限的文件，按选择顺序分配上传地址。每组共享一次状态查询，用独立的 `data_id` 关联各篇结果，同名 PDF 也能区分。设置中可以选择模型、文档语言、公式和表格识别、查询间隔与次数。云端的配额与排队时间由服务提供方决定。
 
 在「设置 → MinerU Reader → 云端 → 导出格式」中，可分别勾选 Word 和 LaTeX，默认只生成 HTML。所有勾选格式随同一次解析提交。Word 作为可编辑的 `.docx` 附件保存。LaTeX 以项目 ZIP 保存，解压整个项目后即可从 `.tex` 所在目录编辑或编译，图片和模板依赖保留结果包内的相对路径。这两个选项独立于「同时附加 ZIP」，后者用于保存完整解析包。[MinerU 云端格式说明](https://mineru.net/doc/docs/) · [官方 SDK 的 ZIP 读取逻辑](https://github.com/opendatalab/MinerU-Ecosystem/blob/main/sdk/go/zip.go)
 
@@ -66,7 +66,7 @@ bash scripts/build-xpi.sh
 
 发布者在 GitHub 创建与版本一致的标签（本版为 `v0.3.0`），将这两个文件上传到同一个正式 Release，并将它设为 Latest。插件从 `releases/latest/download/updates.json` 检查更新，从该清单指定的版本化地址下载 XPI。该渠道在首次公开 Release 发布后启用。
 
-离线检查可运行 `node scripts/check-queue.js`、`node scripts/check-transfer.js`、`node scripts/check-extraction.js`。要运行浏览器自检，可从项目根目录执行 `python3 -m http.server 8765 --bind 127.0.0.1`，打开 `http://127.0.0.1:8765/scripts/self-check.html`。这些检查使用模拟服务或本地数据。真实环境验证记录见 [VALIDATION.md](VALIDATION.md)。
+离线检查可运行 `node scripts/check-queue.js`、`node scripts/check-batch.js`、`node scripts/check-transfer.js`、`node scripts/check-extraction.js`。要运行浏览器自检，可从项目根目录执行 `python3 -m http.server 8765 --bind 127.0.0.1`，打开 `http://127.0.0.1:8765/scripts/self-check.html`。这些检查使用模拟服务或本地数据。真实环境验证记录见 [VALIDATION.md](VALIDATION.md)。
 
 ## 许可证
 

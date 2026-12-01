@@ -229,9 +229,22 @@ var MinerUMarkdown = {
       let { mode, concurrency } = config;
       if (mode === "remote") {
         if (!config.token) throw new Error("请先在 MinerU Reader 设置中填写 API Token。");
+        let eligible = 0;
+        for (let job of jobs.values()) {
+          try {
+            this.requireEditableLibrary(job.attachment);
+            job.pdfPath = await job.attachment.getFilePathAsync();
+            let file = job.pdfPath && Zotero.File.pathToFile(job.pdfPath);
+            if (!file || !file.isFile() || !file.isReadable()) throw new Error("本机无法读取该 PDF。");
+            job.dataID = `zotero-${job.attachment.libraryID}-${job.attachment.id}-${Date.now()}`;
+            eligible++;
+          }
+          catch (err) { job.error = err; }
+          signal.throwIfAborted();
+        }
         let callbackNotice = config.callback ? `\nMinerU 将向 ${config.callback.url} 发送包含解析结果的通知。` : "";
-        if (!Services.prompt.confirm(win, "上传 PDF 到 MinerU",
-          `本批将使用已配置的 API Token 连接 ${config.baseURL}，并上传 ${jobs.size} 个 PDF 供该服务解析。${callbackNotice}\n是否继续？`)) return;
+        if (eligible && !Services.prompt.confirm(win, "上传 PDF 到 MinerU",
+          `本批将使用已配置的 API Token 连接 ${config.baseURL}，并上传 ${eligible} 个 PDF 供该服务解析。${callbackNotice}\n是否继续？`)) return;
       }
       signal.throwIfAborted();
 
@@ -251,16 +264,28 @@ var MinerUMarkdown = {
       this.queueMode = mode;
       this.jobs = queue.map(job => job.status);
       this.notifyQueue();
-      let runJob = async ({ item, attachment, row, status }) => {
-        let update = (text, state = "running") => {
-          this.setJobState(status, state, text);
-          if (!win.closed) row.setText(`${status.title} · ${text}`);
-        };
+      let updateJob = ({ status, row }, text, state = "running") => {
+        this.setJobState(status, state, text);
+        if (!win.closed) row.setText(`${status.title} · ${text}`);
+      };
+      let headline = () => {
+        if (!win.closed) progress.changeHeadline(`MinerU · 已结束 ${completed + partial + failures.length}/${jobs.size} · 并行 ${concurrency}`);
+      };
+      let fail = (job, err) => {
+        if (signal.aborted) return;
+        Zotero.logError(err);
+        if (!win.closed) job.row.setError();
+        updateJob(job, err.message || String(err), "failed");
+        failures.push(`${job.status.title}：${err.message || err}`);
+        headline();
+      };
+      let runJob = async job => {
+        let { item, attachment, row, status } = job;
+        let update = (text, state) => updateJob(job, text, state);
         try {
           signal.throwIfAborted();
-          let library = Zotero.Libraries.get(attachment.libraryID);
-          if (!library.editable || !library.filesEditable) throw new Error("当前文献库没有添加附件的权限。");
-          let pending = await this.convertAttachment(win, item, attachment, update, config, signal);
+          this.requireEditableLibrary(attachment);
+          let pending = await this.convertAttachment(win, item, attachment, update, config, signal, job);
           signal.throwIfAborted();
           if (pending?.length) {
             status.pending = pending;
@@ -273,19 +298,18 @@ var MinerUMarkdown = {
           }
           if (!win.closed) row.setProgress(100);
         }
-        catch (err) {
-          if (signal.aborted) return;
-          Zotero.logError(err);
-          if (!win.closed) row.setError();
-          update(err.message || String(err), "failed");
-          failures.push(`${status.title}：${err.message || err}`);
+        catch (err) { fail(job, err); return; }
+        headline();
+      };
+      if (mode === "remote") {
+        await this.runRemoteQueue(queue, config, signal, updateJob, runJob, fail);
+      }
+      else {
+        for (let job of queue) {
+          if (signal.aborted) break;
+          await runJob(job);
         }
-        if (!win.closed) progress.changeHeadline(`MinerU · 已结束 ${completed + partial + failures.length}/${jobs.size} · 并行 ${concurrency}`);
-      };
-      let worker = async () => {
-        while (!signal.aborted && queue.length) await runJob(queue.shift());
-      };
-      await Promise.all(Array.from({ length: Math.min(concurrency, queue.length) }, worker));
+      }
       if (signal.aborted || win.closed) return;
       progress.changeHeadline(`MinerU · 完成 ${completed}/${jobs.size}` + (partial ? ` · ${partial} 篇部分保存，详见设置页` : ""));
       progress.startCloseTimer(failures.length || partial ? 15000 : 6000);
@@ -333,14 +357,31 @@ var MinerUMarkdown = {
     return null;
   },
 
-  async convertAttachment(win, selectedItem, attachment, update, config, signal) {
-    let pdfPath = await attachment.getFilePathAsync();
+  requireEditableLibrary(attachment) {
+    let library = Zotero.Libraries.get(attachment.libraryID);
+    if (!library.editable || !library.filesEditable) throw new Error("当前文献库没有添加附件的权限。");
+  },
+
+  async createOutputDirectory(attachment, config) {
+    let root = PathUtils.join(config.outputDir || PathUtils.join(Zotero.DataDirectory.dir, "mineru-md-output"),
+      `${attachment.libraryID}-${attachment.key}-${Date.now()}`);
+    await IOUtils.makeDirectory(root, { createAncestors: true });
+    return root;
+  },
+
+  async writeConversionLog(outputRoot, events) {
+    try {
+      await IOUtils.writeUTF8(PathUtils.join(outputRoot, "conversion.log"), events.join("\n") + "\n");
+    }
+    catch (err) { Zotero.logError(err); }
+  },
+
+  async convertAttachment(win, selectedItem, attachment, update, config, signal, job = {}) {
+    let pdfPath = job.pdfPath || await attachment.getFilePathAsync();
     signal.throwIfAborted();
     if (!pdfPath) throw new Error(`找不到 PDF 文件：${attachment.getField("title")}`);
-    let outputRoot = PathUtils.join(config.outputDir || PathUtils.join(Zotero.DataDirectory.dir, "mineru-md-output"),
-      `${attachment.libraryID}-${attachment.key}-${Date.now()}`);
-    await IOUtils.makeDirectory(outputRoot, { createAncestors: true });
-    let events = [];
+    let outputRoot = job.outputRoot || await this.createOutputDirectory(attachment, config);
+    let events = job.events || [];
     let report = update;
     update = text => {
       signal.throwIfAborted();
@@ -348,11 +389,18 @@ var MinerUMarkdown = {
       report(text);
     };
     try {
-      let { mode } = config;
-      update(mode === "remote" ? "上传并解析" : "本地解析");
-      let result = mode === "remote"
-        ? await this.convertWithRemoteAPI(pdfPath, outputRoot, attachment, update, config, signal)
-        : await this.convertWithLocalCLI(pdfPath, outputRoot, config, signal);
+      let result;
+      if (config.mode === "remote") {
+        update("下载解析结果");
+        let fileName = this.pathBaseName(pdfPath);
+        let zipPath = await this.downloadResultZip(job.zipURL, outputRoot, fileName, signal);
+        signal.throwIfAborted();
+        result = this.extractResultZip(zipPath, outputRoot, fileName);
+      }
+      else {
+        update("本地解析");
+        result = await this.convertWithLocalCLI(pdfPath, outputRoot, config, signal);
+      }
       update("内嵌图片");
       let parentID = attachment.parentItemID || (selectedItem.isRegularItem() ? selectedItem.id : null);
       let title = parentID ? Zotero.Items.get(parentID).getField("title") : attachment.getField("title");
@@ -388,10 +436,7 @@ var MinerUMarkdown = {
       throw err;
     }
     finally {
-      try {
-        await IOUtils.writeUTF8(PathUtils.join(outputRoot, "conversion.log"), events.join("\n") + "\n");
-      }
-      catch (err) { Zotero.logError(err); }
+      await this.writeConversionLog(outputRoot, events);
     }
   },
 
@@ -616,39 +661,95 @@ var MinerUMarkdown = {
     return { markdownPath, htmlPath: null, root: outputRoot };
   },
 
-  async convertWithRemoteAPI(pdfPath, outputRoot, attachment, update, config, signal) {
-    if (!config.token) {
-      throw new Error("请先在 MinerU Reader 设置中填写 API Token。");
+  async runRemoteQueue(queue, config, signal, update, finish, fail) {
+    let eligible = [];
+    for (let job of queue) {
+      if (job.error) fail(job, job.error);
+      else eligible.push(job);
     }
+    let slots = config.concurrency;
+    let waiting = [];
+    let limited = async work => {
+      if (slots > 0) slots--;
+      else await new Promise(resolve => waiting.push(resolve));
+      try { signal.throwIfAborted(); return await work(); }
+      finally { if (waiting.length) waiting.shift()(); else slots++; }
+    };
 
-    let fileName = this.pathBaseName(pdfPath) || "zotero.pdf";
-    let dataID = `zotero-${attachment.key || attachment.id}-${Date.now()}`;
-    let batch = await this.createUploadBatch(fileName, dataID, config, signal);
-    let result;
-    try {
-      let uploadURL = batch.file_urls?.[0];
-      if (!uploadURL || !batch.batch_id) throw new Error("MinerU 未返回有效的 batch_id 或上传 URL。");
-      await this.uploadFile(uploadURL, pdfPath, signal);
-      result = await this.pollBatchResult(batch.batch_id, dataID, config, update, signal);
-    }
-    finally { MinerUCallbacks.finish(batch.batch_id); }
-    if (!result.full_zip_url) {
-      throw new Error("MinerU 任务已完成，但未返回 full_zip_url。");
-    }
+    let report = (job, text) => {
+      job.events.push(`${new Date().toISOString()} ${text}`);
+      update(job, text);
+    };
+    let rejectJob = async (job, err) => {
+      fail(job, err);
+      if (job.outputRoot) {
+        job.events.push(`${new Date().toISOString()} ERROR ${err.message || err}`);
+        await this.writeConversionLog(job.outputRoot, job.events);
+      }
+    };
+    let runGroup = async jobs => {
+      let batchID;
+      let pending = new Map();
+      let completed = [];
+      try {
+        let prepared = await Promise.all(jobs.map(async job => {
+          job.events = [];
+          try {
+            job.outputRoot = await limited(() => this.createOutputDirectory(job.attachment, config));
+            report(job, "申请上传地址");
+            return job;
+          }
+          catch (err) { await rejectJob(job, err); return null; }
+        }));
+        let group = prepared.filter(Boolean);
+        for (let job of group) pending.set(job.dataID, job);
+        if (!group.length) return;
+        let files = group.map(job => ({ name: this.pathBaseName(job.pdfPath), data_id: job.dataID, is_ocr: config.isOCR }));
+        let batch = await limited(() => this.createUploadBatch(files, config, signal));
+        batchID = batch?.batch_id;
+        if (!batchID || !Array.isArray(batch.file_urls) || batch.file_urls.length !== group.length) {
+          throw new Error("MinerU 返回的批次或上传地址数量与文件不匹配。");
+        }
 
-    update("下载解析结果");
-    let zipPath = await this.downloadResultZip(result.full_zip_url, outputRoot, fileName, signal);
-    signal?.throwIfAborted();
-    return this.extractResultZip(zipPath, outputRoot, fileName);
+        // Waiting for server results must never occupy a slot needed to upload the rest of the batch.
+        await Promise.all(group.map(async (job, i) => {
+          try {
+            await limited(async () => {
+              report(job, "上传 PDF");
+              await this.uploadFile(batch.file_urls[i], job.pdfPath, signal);
+            });
+            report(job, "等待解析");
+          }
+          catch (err) { pending.delete(job.dataID); await rejectJob(job, err); }
+        }));
+        await this.pollUploadBatch(batchID, pending, config, signal, report, (job, result) => {
+          if (result.state === "failed" || !result.full_zip_url) {
+            let message = result.state === "failed" ? `MinerU 解析失败：${result.err_msg || "未知错误"}` : "MinerU 未返回结果 ZIP 地址。";
+            completed.push(rejectJob(job, new Error(message)));
+          }
+          else {
+            job.zipURL = result.full_zip_url;
+            completed.push(limited(() => finish(job)).catch(err => rejectJob(job, err)));
+          }
+        });
+      }
+      catch (err) { await Promise.all([...pending.values()].map(job => rejectJob(job, err))); }
+      finally {
+        try { await Promise.all(completed); }
+        finally { MinerUCallbacks.finish(batchID); }
+      }
+    };
+    let groups = [];
+    // The current API management guide limits each file-urls/batch request to 50 files.
+    for (let start = 0; start < eligible.length; start += 50) {
+      groups.push(runGroup(eligible.slice(start, start + 50)));
+    }
+    await Promise.all(groups);
   },
 
-  async createUploadBatch(fileName, dataID, config, signal) {
+  async createUploadBatch(files, config, signal) {
     let body = {
-      files: [{
-        name: fileName,
-        data_id: dataID,
-        is_ocr: config.isOCR
-      }],
+      files,
       extra_formats: ["html", ...(config.attachDocx ? ["docx"] : []), ...(config.attachLatex ? ["latex"] : [])],
       model_version: config.modelVersion,
       language: config.lang || "ch",
@@ -686,35 +787,26 @@ var MinerUMarkdown = {
     }
   },
 
-  async pollBatchResult(batchID, dataID, config, update = () => {}, signal) {
-    let { pollIntervalSeconds, maxPolls } = config;
-
-    for (let i = 0; i < maxPolls; i++) {
+  async pollUploadBatch(batchID, pending, config, signal, report, finish) {
+    const states = { pending: "排队中", "waiting-file": "等待上传", running: "解析中", converting: "生成 HTML" };
+    for (let i = 0; pending.size && i < config.maxPolls; i++) {
       let response = await this.requestJSON(`/api/v4/extract-results/batch/${encodeURIComponent(batchID)}`, {
-        method: "GET",
-        config,
-        signal
+        method: "GET", config, signal
       });
-
-      let results = response.data?.extract_result || [];
-      let result = results.find(item => item.data_id === dataID);
-      if (result) {
-        let states = { pending: "排队中", "waiting-file": "等待上传", running: "解析中", converting: "生成 HTML" };
-        update(states[result.state] || "等待解析");
-        if (result.state === "done") {
-          return result;
+      for (let result of response.data?.extract_result || []) {
+        let job = pending.get(result.data_id);
+        if (!job) continue;
+        if (result.state === "done" || result.state === "failed") {
+          pending.delete(result.data_id);
+          finish(job, result);
         }
-        if (result.state === "failed") {
-          throw new Error(`MinerU 解析失败：${result.err_msg || "未知错误"}`);
-        }
+        else report(job, states[result.state] || "等待解析");
       }
-
-      if (i + 1 < maxPolls) {
-        await this.waitForBatchPoll(batchID, pollIntervalSeconds * 1000, signal);
+      if (pending.size && i + 1 < config.maxPolls) {
+        await this.waitForBatchPoll(batchID, config.pollIntervalSeconds * 1000, signal);
       }
     }
-
-    throw new Error(`MinerU 解析超时：batch_id=${batchID}`);
+    if (pending.size) throw new Error(`MinerU 解析超时：batch_id=${batchID}`);
   },
 
   waitForBatchPoll(batchID, delayMs, signal) {

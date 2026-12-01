@@ -35,7 +35,7 @@ async function checkFormats() {
     const snapshot = plugin.readBatchConfig();
     prefs.set('extensions.zotero-mineru-md.attachDocx', !word);
     prefs.set('extensions.zotero-mineru-md.attachLatex', !tex);
-    await plugin.createUploadBatch('paper.pdf', 'id', snapshot);
+    await plugin.createUploadBatch([{name:'paper.pdf',data_id:'id',is_ocr:false}], snapshot);
     assert.deepEqual([...request.extra_formats], expected);
   }
   prefs.set('extensions.zotero-mineru-md.mode', 'local');
@@ -56,9 +56,9 @@ async function checkFormats() {
   };
   plugin.extractZipTree = () => {};
   let conversions = 0;
-  plugin.convertWithRemoteAPI = async () => {
+  plugin.downloadResultZip = async () => {
     conversions++;
-    return plugin.extractResultZip('/job/parse.zip', '/job', 'paper.pdf');
+    return '/job/parse.zip';
   };
   plugin.createStandaloneHTML = async () => '/job/paper-assets/mineru-reader.html';
   const projects = [];
@@ -67,7 +67,7 @@ async function checkFormats() {
   };
   const attachment = {libraryID: 1, parentItemID: 2, key: 'PDFKEY', getFilePathAsync: async () => '/paper.pdf'};
   const config = {mode: 'remote', attachDocx: true, attachLatex: true, attachZip: true, outputDir: '/job'};
-  const convert = () => plugin.convertAttachment({}, {}, attachment, () => {}, config, new AbortController().signal);
+  const convert = () => plugin.convertAttachment({}, {}, attachment, () => {}, config, new AbortController().signal, {outputRoot:'/job', zipURL:'https://example.test/parse.zip'});
   members = ['full.md', 'full.html', 'docx/full.docx', 'latex/main.tex', 'images/figure.png', 'latex/layout.sty'];
   rejectWord = true;
   let pending = await convert();

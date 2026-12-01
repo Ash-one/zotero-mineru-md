@@ -45,7 +45,7 @@ async function checkRequests() {
       assert.equal(body.is_ocr, undefined);
       return new Response(JSON.stringify({ code: 0, data: { batch_id: "batch" } }));
     };
-    assert.equal((await plugin.createUploadBatch("论文.pdf", "doc", config, signal)).batch_id, "batch");
+    assert.equal((await plugin.createUploadBatch([{name:"论文.pdf",data_id:"doc",is_ocr:config.isOCR}], config, signal)).batch_id, "batch");
   }
 
   const file = { size: 100, slice(start, end, type) {
@@ -71,9 +71,9 @@ async function checkRequests() {
     assert.equal(options.headers.Authorization, "Bearer test-token");
     return new Response(JSON.stringify({ code: 0, data: { extract_result: [{ data_id: "d", state: "pending" }] } }));
   };
-  await assert.rejects(plugin.pollBatchResult("b", "d", config, () => {
+  await assert.rejects(plugin.pollUploadBatch("b", new Map([["d", {}]]), config, cancel.signal, () => {
     setImmediate(() => cancel.abort(new Error("stopped")));
-  }, cancel.signal), /stopped/);
+  }, () => assert.fail("pending job cannot have a result")), /stopped/);
 }
 
 async function checkDownloads() {
