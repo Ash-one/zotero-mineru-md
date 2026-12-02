@@ -4,7 +4,7 @@ MinerU Reader 为 Zotero 9–10 中的 PDF 生成可离线阅读的 HTML。插�
 
 ## 安装与使用
 
-1. 在 Zotero 的「工具 → 插件」中打开齿轮菜单，选择「从文件安装插件」，载入 `zotero-mineru-md.xpi`。首次公开发布后，也可以从 [GitHub Releases](https://github.com/Ash-one/zotero-mineru-md/releases) 下载安装包。
+1. [下载最新的 zotero-mineru-md.xpi](https://github.com/Ash-one/zotero-mineru-md/releases/latest/download/zotero-mineru-md.xpi)。在 Zotero 的「工具 → 插件」中打开齿轮菜单，选择「从文件安装插件」，载入下载的文件。0.2.4 及更早版本需手动覆盖一次；0.3.0 起可通过 Zotero 的自动更新获取后续兼容版本。
 2. 打开「设置 → MinerU Reader」，选择云端或本地。云端模式需要 [MinerU API Token](https://mineru.net/apiManage)，填写时省略 `Bearer` 前缀。本地模式需要先安装 MinerU 和模型。
 3. 选中文献或 PDF 附件，右键选择「用 MinerU 生成阅读版 HTML」。也可以从工具菜单启动。云端模式每批会显示文件数和服务地址，确认后开始上传。
 4. 转换完成后，在原文献下打开「文献标题 · MinerU HTML」。独立 PDF 的转换结果保存为同一文献库中的独立附件。原始 PDF 保留。
@@ -64,7 +64,7 @@ bash scripts/build-xpi.sh
 
 需要 Bash、Info-ZIP 的 `zip` 和 Python 3。构建脚本在项目根目录写出 `zotero-mineru-md.xpi` 与 `updates.json`。更新清单中的版本、兼容范围和安装包 SHA-256 来自本次构建。
 
-发布者在 GitHub 创建与版本一致的标签（本版为 `v0.4.0`），将这两个文件上传到同一个正式 Release，并将它设为 Latest。插件从 `releases/latest/download/updates.json` 检查更新，从该清单指定的版本化地址下载 XPI。该渠道在首次公开 Release 发布后启用。
+发布者在 GitHub 创建与版本一致的标签（本版为 `v0.4.0`），将这两个文件上传到同一个正式 Release，并将它设为 Latest。插件读取[公开更新清单](https://github.com/Ash-one/zotero-mineru-md/releases/latest/download/updates.json)，从清单指定的版本地址下载 XPI。
 
 离线检查可运行 `node scripts/check-queue.js`、`node scripts/check-formats.js`、`node scripts/check-callback.js`、`node scripts/check-batch.js`、`node scripts/check-transfer.js`、`node scripts/check-extraction.js`。要运行浏览器自检，可从项目根目录执行 `python3 -m http.server 8765 --bind 127.0.0.1`，打开 `http://127.0.0.1:8765/scripts/self-check.html`。这些检查使用模拟服务或本地数据。真实环境验证记录见 [VALIDATION.md](VALIDATION.md)。
 
