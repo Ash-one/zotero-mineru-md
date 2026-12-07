@@ -92,8 +92,10 @@ async function checkZipRetry() {
     Services: {obs:{notifyObservers(){ states.push(plugin.getQueueSnapshot()); }}},
     Zotero: {
       getMainWindow: ()=>win, logError(){},
+      File:{getValidFileName:title=>title},
       Prefs:{get:()=>{ throw Error('unexpected live preference read'); }},
-      Attachments:{async importFromFile({contentType}) {
+      Attachments:{async importFromFile({contentType, fileBaseName}) {
+        if (contentType === 'text/html') assert.equal(fileBaseName, '文献');
         if (contentType === 'application/zip' && rejectZip) throw Error('disk full');
         imports.push(contentType);
       }}
@@ -110,7 +112,7 @@ async function checkZipRetry() {
     if (abortBeforeImport) controller.abort();
     return '/result/read.html';
   };
-  const attachment = {libraryID:1, key:'PDFKEY', getFilePathAsync:async()=>'/文献.pdf',getField:()=>'文献'};
+  const attachment = {libraryID:1, key:'PDFKEY', getFilePathAsync:async()=>'/文献.pdf',getField:()=>'PDF'};
   const convert = () => plugin.convertAttachment(win,{isRegularItem:()=>false},attachment,()=>{},
     {mode:'local',attachZip:true,outputDir:'/result'},controller.signal);
   const partial = await convert();

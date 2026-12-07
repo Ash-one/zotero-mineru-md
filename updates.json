@@ -3,9 +3,9 @@
     "zotero-mineru-md@example.com": {
       "updates": [
         {
-          "version": "0.4.0",
-          "update_link": "https://github.com/Ash-one/zotero-mineru-md/releases/download/v0.4.0/zotero-mineru-md.xpi",
-          "update_hash": "sha256:cb281d40402dfa4af1de43c6716e1fdbc1abed5d3f20c010a6fe73b0f132a1b1",
+          "version": "0.4.1",
+          "update_link": "https://github.com/Ash-one/zotero-mineru-md/releases/download/v0.4.1/zotero-mineru-md.xpi",
+          "update_hash": "sha256:b0dcf62200a44471bcfabb5f9a5a4c72150ab36c25b0f6dd9ca9ca227ac1577a",
           "applications": {
             "zotero": {
               "strict_min_version": "9.0",

@@ -404,25 +404,31 @@ var MinerUMarkdown = {
       update("内嵌图片");
       let parentID = attachment.parentItemID || (selectedItem.isRegularItem() ? selectedItem.id : null);
       let title = parentID ? Zotero.Items.get(parentID).getField("title") : attachment.getField("title");
+      title = title.trim();
+      if (!title || (!parentID && /^pdf$/i.test(title))) {
+        title = this.pathBaseName(pdfPath).replace(/\.pdf$/i, "") || attachment.key;
+      }
+      let fileBaseName = Zotero.File.getValidFileName(title);
       let htmlPath = await this.createStandaloneHTML(win, result, title);
       update("保存附件");
       await Zotero.Attachments.importFromFile({
-        file: htmlPath, libraryID: attachment.libraryID, parentItemID: parentID,
+        file: htmlPath, fileBaseName, libraryID: attachment.libraryID, parentItemID: parentID,
         contentType: "text/html", charset: "utf-8", title: `${title} · MinerU HTML`
       });
       let common = { libraryID: attachment.libraryID, parentID };
       let outputs = [];
       if (config.attachZip) {
-        outputs.push({ ...common, label: "ZIP", title: `${title} · MinerU Markdown + 图片`,
+        outputs.push({ ...common, label: "ZIP", title: `${title} · MinerU Markdown + 图片`, fileBaseName: `${fileBaseName} - MinerU`,
           contentType: "application/zip", path: result.zipPath || (result.markdownPath && `${outputRoot}-markdown.zip`),
           packFrom: result.zipPath ? null : result.root });
       }
       if (config.attachDocx) {
-        outputs.push({ ...common, label: "Word", title: `${title} · MinerU Word`, path: result.docxPath,
+        outputs.push({ ...common, label: "Word", title: `${title} · MinerU Word`, fileBaseName, path: result.docxPath,
           contentType: "application/vnd.openxmlformats-officedocument.wordprocessingml.document" });
       }
       if (config.attachLatex) {
         outputs.push({ ...common, label: "LaTeX", title: `${title} · MinerU LaTeX 项目`, contentType: "application/zip",
+          fileBaseName: `${fileBaseName} - LaTeX`,
           path: result.texPath && PathUtils.join(outputRoot, "latex-project.zip"), packFrom: result.root,
           omit: [result.htmlPath, result.markdownPath, result.docxPath, htmlPath] });
       }
@@ -473,7 +479,7 @@ var MinerUMarkdown = {
     }
     signal.throwIfAborted();
     await Zotero.Attachments.importFromFile({
-      file: output.path, libraryID: output.libraryID, parentItemID: output.parentID,
+      file: output.path, fileBaseName: output.fileBaseName, libraryID: output.libraryID, parentItemID: output.parentID,
       contentType: output.contentType, title: output.title
     });
   },

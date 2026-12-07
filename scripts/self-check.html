@@ -23,7 +23,7 @@
   };
   window.Zotero = {
     Prefs:{get:k=>prefs.get(k), set:(k,v)=>prefs.set(k,v)},
-    File:{pathToFile:file, pathToFileURI:p=>'file://'+p},
+    File:{pathToFile:file, pathToFileURI:p=>'file://'+p, getValidFileName:title=>title},
     Items:{get:()=>({getField:()=> 'Parent paper'})},
     Attachments:{importFromFile:async data => imports.push(data)},
     Promise:{delay:async()=>{}}, isWin:false,

@@ -14,7 +14,8 @@ async function checkFormats() {
     IOUtils: {async makeDirectory() {}, async writeUTF8() {}},
     Zotero: {
       getMainWindow: () => ({AbortController}), logError() {}, Prefs: {get: key => prefs.get(key)},
-      Items: {get: () => ({getField: () => 'Example'})},
+      Items: {get: () => ({getField: () => '示例: Example 2.0'})},
+      File: {getValidFileName: title => title.replace(/:/g, '')},
       Attachments: {async importFromFile(attachment) {
         attempts.push(attachment);
         if (rejectWord && attachment.title.endsWith('Word')) throw Error('disk full');
@@ -85,6 +86,8 @@ async function checkFormats() {
   assert.equal(conversions, 1);
   assert.equal(projects.length, 1);
   assert.equal(imports.length, 4);
+  assert.deepEqual(imports.map(item => item.fileBaseName + path.extname(item.file)),
+    ['示例 Example 2.0.html', '示例 Example 2.0 - MinerU.zip', '示例 Example 2.0 - LaTeX.zip', '示例 Example 2.0.docx']);
   assert.equal(imports.at(-1).file, '/job/paper-assets/docx/full.docx');
   assert.equal(imports.at(-1).contentType, 'application/vnd.openxmlformats-officedocument.wordprocessingml.document');
 

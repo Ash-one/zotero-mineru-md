@@ -46,13 +46,14 @@ MinerU Reader 为 Zotero 9–10 中的 PDF 生成可离线阅读的 HTML。插�
 ## 附件、同步与日志
 
 - HTML 作为存储附件导入 Zotero，可随已配置的 Zotero Storage 或 WebDAV 同步。开启「同时附加 ZIP」还会将本批的解析包附加到文献。
+- 新附件默认使用论文标题命名，例如 `论文标题.html`、`论文标题.docx`、`论文标题 - MinerU.zip` 和 `论文标题 - LaTeX.zip`。缺少标题时使用原 PDF 文件名。独立 PDF 若有自定义附件标题，则优先使用该标题。
 - 解析目录默认为 Zotero 数据目录下的 `mineru-md-output/<libraryID>-<attachmentKey>-<timestamp>/`，可在设置中更改。每次转换创建独立目录，保留结果和 `conversion.log`。云端返回的结果包即使未勾选附加 ZIP 也会保存在此。
 - 插件优先使用解析包中的 HTML。有 Markdown 时可用内置的 Marked 回退渲染。导出的 HTML 使用插件样式，保留原生 MathML，移除源文档中的脚本与事件属性。Markdown 中依赖脚本渲染的 LaTeX 保留源码。
 - 支持 PNG、JPEG、GIF、WebP、BMP、AVIF 文件及对应的 Base64 图片。缺失图片、外部图片 URL 和 SVG 会让该篇转换报错。
 
 ## 从旧版升级
 
-0.4.0 沿用插件 ID `zotero-mineru-md@example.com`。0.2.4 及更早版本使用占位更新地址，请手动覆盖安装一次。0.1.x 的旧前缀首选项会迁移，已有的新设置优先。ZIP 附件默认关闭，可在设置中单独开启。
+插件沿用 ID `zotero-mineru-md@example.com`。0.2.4 及更早版本使用占位更新地址，请手动覆盖安装一次。0.1.x 的旧前缀首选项会迁移，已有的新设置优先。ZIP 附件默认关闭，可在设置中单独开启。
 
 ## 构建与发布
 
@@ -64,7 +65,7 @@ bash scripts/build-xpi.sh
 
 需要 Bash、Info-ZIP 的 `zip` 和 Python 3。构建脚本在项目根目录写出 `zotero-mineru-md.xpi` 与 `updates.json`。更新清单中的版本、兼容范围和安装包 SHA-256 来自本次构建。
 
-发布者在 GitHub 创建与版本一致的标签（本版为 `v0.4.0`），将这两个文件上传到同一个正式 Release，并将它设为 Latest。插件读取[公开更新清单](https://github.com/Ash-one/zotero-mineru-md/releases/latest/download/updates.json)，从清单指定的版本地址下载 XPI。
+发布者在 GitHub 创建与版本一致的标签（本版为 `v0.4.1`），将这两个文件上传到同一个正式 Release，并将它设为 Latest。插件读取[公开更新清单](https://github.com/Ash-one/zotero-mineru-md/releases/latest/download/updates.json)，从清单指定的版本地址下载 XPI。
 
 离线检查可运行 `node scripts/check-queue.js`、`node scripts/check-formats.js`、`node scripts/check-callback.js`、`node scripts/check-batch.js`、`node scripts/check-transfer.js`、`node scripts/check-extraction.js`。要运行浏览器自检，可从项目根目录执行 `python3 -m http.server 8765 --bind 127.0.0.1`，打开 `http://127.0.0.1:8765/scripts/self-check.html`。这些检查使用模拟服务或本地数据。真实环境验证记录见 [VALIDATION.md](VALIDATION.md)。
 
@@ -82,3 +83,4 @@ MinerU Reader 按 **GPL-3.0-only**（GNU 通用公共许可证第 3 版）发布
 - **0.2.4** 引入云端并发队列，默认并发 3、上限 10，本地 CLI 保持串行。离线检查用 12 个任务覆盖并发限制、去重和失败后继续；真实云端吞吐量受账号配额与服务端队列影响。
 - **0.3.0** 在设置页显示队列和逐篇结果，固定每批转换设置，支持单独补存 ZIP，退出或禁用插件时停止本机任务。改进传输限制与每文件 OCR 参数，并加入面向 GitHub Releases 的安装包和更新清单。
 - **0.4.0** 云端设置新增 Word 和 LaTeX 格式复选框、签名回调选项。多篇文献按每组最多 50 篇申请上传地址，并共享状态查询。
+- **0.4.1** 新保存的 HTML 和 Word 附件默认以论文标题命名。完整解析包和 LaTeX 项目分别使用 `论文标题 - MinerU.zip` 和 `论文标题 - LaTeX.zip`，方便在 Zotero 外区分。补存附件也使用同一命名规则，已有附件保留原名。
